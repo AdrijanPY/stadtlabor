@@ -50,3 +50,48 @@ test("Stadtumbau, Verkehr und Mieten verändern die Kennzahlen", () => {
   assert(b.metrics.poor > a.metrics.poor);
   assert(b.metrics.happy < a.metrics.happy);
 });
+
+import { wave } from "../src/sim.js";
+import { newProfile, validProfile } from "../src/rules.js";
+test("Ein eigenes Spielprofil wirkt auf Einkommen und Konsum und bleibt im Spielstand", () => {
+  const custom = {
+    ...newProfile("Rot 7"),
+    wave: 50,
+    wageLoss: 95,
+    shoppingLoss: 95,
+    moodLoss: 78,
+    hospital: 60,
+  };
+  assert(validProfile(custom));
+  assert(!validProfile({ ...custom, name: "<html>" }));
+  const s = create(12, {}, [newProfile(), custom], 1);
+  const baseline = structuredClone(s);
+  baseline.active = 0;
+  wave(s);
+  wave(baseline);
+  assert(s.metrics.income < baseline.metrics.income);
+  assert(s.metrics.happy < baseline.metrics.happy);
+  assert(s.metrics.consumption < baseline.metrics.consumption);
+  assert(s.metrics.patients > baseline.metrics.patients);
+  const saved = JSON.parse(JSON.stringify(s));
+  assert.deepEqual(saved.profiles[saved.active], custom);
+});
+test("Startwerte und freie Regeln für Arbeitgeber und Verkehr", () => {
+  const s = create(19, {
+    initial: 1000,
+    warmup: 1,
+    money: 23,
+    occupants: 1,
+    lowShare: 0,
+    highShare: 0,
+    unemployed: 100,
+    hire: 0,
+    buses: 0,
+  });
+  assert.equal(s.day, 1);
+  assert.equal(s.metrics.pop, s.metrics.families);
+  assert.equal(s.metrics.jobless, 100);
+  assert.equal(s.groups[1].pop, s.metrics.pop);
+  assert.equal(s.cash, 23e6 + s.metrics.balance);
+  assert.equal(s.metrics.bus, 0);
+});

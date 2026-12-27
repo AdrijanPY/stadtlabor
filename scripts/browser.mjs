@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM_PATH,
+  args: ["--enable-unsafe-swiftshader"],
+});
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    hasTouch: true,
+  });
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("response", (r) => {
+    if (r.status() >= 400) errors.push(r.url());
+  });
+  const act = (key) =>
+    page
+      .locator('[data-do="' + key + '"]:visible')
+      .first()
+      .click();
+  const nav = (key) => page.locator('nav [data-do="' + key + '"]').click();
+  const snap = async (name) => {
+    if (process.env.SNAPSHOTS)
+      await page.screenshot({
+        path: process.env.SNAPSHOTS + "/" + name + ".png",
+      });
+  };
+  await page.goto(process.env.URL || "http://localhost:3000");
+  await page.locator("#world canvas").waitFor();
+  await act("toggle");
+  await page.waitForTimeout(600);
+  await snap("stadtlabor-desktop");
+  await nav("society");
+  await act("randomFamily");
+  assert.match(await page.innerText("aside"), /Rücklagen/);
+  await act("close");
+  await nav("economy");
+  await page.locator("[data-param=rent]").fill("160");
+  assert.equal(await page.inputValue("[data-number=rent]"), "160");
+  await nav("sandbox");
+  await act("viruses");
+  await act("newVirus");
+  await page.fill("#virusName", "Nebel 7");
+  await page.locator("[data-param=wave]").fill("20");
+  await page.locator("[data-param=wageLoss]").fill("75");
+  await snap("virus-editor");
+  await act("applyVirus");
+  assert.match(await page.innerText("aside"), /Nebel 7/);
+  await act("outbreak");
+  assert(Number((await page.innerText("#h-sick")).replaceAll(".", "")) > 300);
+  await act("close");
+  await act("save");
+  const preset = page.waitForEvent("download");
+  await act("rulesExport");
+  await page.locator("#preset").setInputFiles(await (await preset).path());
+  await page.getByText("Regelsatz und Virusprofile übernommen").waitFor();
+  await act("store");
+  await act("load");
+  await act("load");
+  assert.match(await page.innerText("#toast"), /geladen/);
+  await nav("sandbox");
+  await act("viruses");
+  assert.match(await page.innerText("aside"), /Nebel 7/);
+  await act("sandbox");
+  await act("start");
+  await page.locator("[data-param=initial]").fill("1000");
+  await page.locator("[data-param=warmup]").fill("1");
+  await act("restart");
+  await act("restart");
+  assert(Number((await page.innerText("#h-pop")).replaceAll(".", "")) < 6000);
+  await nav("stats");
+  await page.selectOption("#metric", "income");
+  const download = page.waitForEvent("download");
+  await act("csv");
+  assert.equal((await download).suggestedFilename(), "stadtlabor.csv");
+  await act("close");
+  await act("layers");
+  await act("layer:income");
+  assert.match(await page.innerText("#layerName"), /Einkommen/);
+  await act("layer:normal");
+  await act("close");
+  await page.mouse.click(620, 535);
+  assert.match(await page.innerText("aside"), /Block umbauen/);
+  await act("build:school");
+  await act("build:school");
+  assert.equal(await page.innerText("aside h2"), "Schule");
+  await act("close");
+  console.log("Desktop OK");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator("#world canvas").waitFor();
+  await page.locator("[data-do=toggle]").tap();
+  await snap("stadtlabor-mobile");
+  await page.locator("nav [data-do=health]").tap();
+  assert.match(await page.innerText("aside"), /Klinikbudget/);
+  await snap("stadtlabor-health");
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+    [844, 390],
+    [768, 1024],
+    [1280, 720],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(250);
+    const bad = await page.evaluate(() =>
+      [...document.querySelectorAll("header,nav,aside,.scroll")]
+        .filter(
+          (x) =>
+            x.scrollWidth > x.clientWidth + 1 ||
+            x.getBoundingClientRect().right > innerWidth + 1 ||
+            x.getBoundingClientRect().bottom > innerHeight + 1,
+        )
+        .map((x) => x.tagName),
+    );
+    assert.deepEqual(bad, [], JSON.stringify({ width, height, bad }));
+  }
+  console.log("Mobile OK");
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

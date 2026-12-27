@@ -1,3 +1,5 @@
+import { virusFields, validProfile, newProfile } from "./rules.js";
+import { wave } from "./sim.js";
 import "./style.css";
 import {
   Users,
@@ -41,8 +43,6 @@ import {
   FlaskConical,
   TriangleAlert,
   Coins,
-  Activity,
-  HandCoins,
   ChartColumn,
   TrendingUp,
   TrendingDown,
@@ -155,7 +155,19 @@ const menus = {
   stats: ["stats", "Statistiken"],
   sandbox: ["sliders", "Sandbox"],
 };
+const tabs = {
+  start: ["play", "Startbedingungen"],
+  work: ["work", "Arbeitswelt & Soziales"],
+  households: ["coins", "Haushalte & Handel"],
+  buildings: ["tower", "Gebäudekapazitäten"],
+  neighborhood: ["pin", "Viertelmieten"],
+  roads: ["bus", "Verkehr & Emissionen"],
+  scenarios: ["clock", "Zeit & Ereignisse"],
+};
 const more = {
+  ...tabs,
+  viruses: ["virus", "Virusprofile"],
+  editor: ["sliders", "Virus bearbeiten"],
   family: ["users", "Haushalt"],
   settings: ["settings", "Einstellungen"],
   save: ["save", "Spielstand"],
@@ -227,7 +239,9 @@ const layerNames = {
   sick: "Infektionsanteil",
 };
 const storage = "stadtlabor.v1";
-let household,
+let draft,
+  editing = -1,
+  household,
   s = create(),
   speed = 1,
   paused = false,
@@ -398,7 +412,7 @@ function graph() {
     hi = Math.max(...v);
   const pts = v
     .map((n, i) => [
-      (i * 300) / (v.length - 1),
+      (i * 300) / Math.max(1, v.length - 1),
       95 - (86 * (n - lo)) / (hi - lo || 1),
     ])
     .map((a) => a.join(","))
@@ -421,7 +435,11 @@ function live() {
       ["Haushaltsvorstand", h.age + " Jahre"],
       [
         "Erwerbsstatus",
-        h.age >= 67 ? "Rente" : h.employed ? "Beschäftigt" : "Arbeitssuche",
+        h.age >= s.policy.retire
+          ? "Rente"
+          : h.employed
+            ? "Beschäftigt"
+            : "Arbeitssuche",
       ],
       ["Lohngruppe", classes[h.k]],
       ["Monatsnetto", euro(h.net)],
@@ -481,11 +499,11 @@ function live() {
     html = data("pop happy income rent sick jobless", s.local[area]);
   box.innerHTML = html;
 }
-function sliders() {
-  return settings[view]
+function sliders(rows = settings[view], target = s.policy) {
+  return rows
     .map(
       ([id, title, min, max, step, , unit]) =>
-        `<label>${title}<output id="out-${id}">${num(s.policy[id], 2) + unit}</output><input type="range" data-param="${id}" min="${min}" max="${max}" step="${step}" value="${s.policy[id]}" style="--fill:${(100 * (s.policy[id] - min)) / (max - min)}%"></label>`,
+        `<label>${title}<span class="amount"><input aria-label="${title} als Zahl" data-number="${id}" type="number" inputmode="decimal" min="${min}" max="${max}" step="${step}" value="${target[id]}"><output id="out-${id}">${unit}</output></span><input aria-label="${title}" type="range" data-param="${id}" min="${min}" max="${max}" step="${step}" value="${target[id]}" style="--fill:${(100 * (target[id] - min)) / (max - min)}%"></label>`,
     )
     .join("");
 }
@@ -503,11 +521,52 @@ function show(key) {
   const [ic, title] = menus[key] || more[key];
   let body = '<div id="live"></div>',
     name = title;
-  if (key === "family") {
+  if (key === "viruses") {
+    body =
+      "<p>Eine Stadt, ein aktives Spielprofil. Wenn du wechselst, gelten die neuen Auswirkungen ab dem nächsten Tag auch für laufende Fälle. Eine Welle startet nur auf Befehl.</p>" +
+      action("newVirus", "plus", "Neues Virus erstellen", "enabled") +
+      s.profiles
+        .map(
+          (v, i) =>
+            `<div class="profile"><b>${v.name}</b><small>${s.active === i ? "Aktiv" : "Gespeichert"}</small><p>Stärke ${v.intensity} % · Lohnausfall ${v.wageLoss} %</p><div>${s.active === i ? action("outbreak", "virus", "Welle starten") : action("activate:" + i, "check", "Aktivieren")}${action("edit:" + i, "sliders", "Bearbeiten")}</div></div>`,
+        )
+        .join("") +
+      action("sandbox", "next", "Zur Sandbox");
+  } else if (key === "editor") {
+    name = editing < 0 ? "Neues Virus" : "Virus bearbeiten";
+    body =
+      `<label>Profilname<input type="text" id="virusName" maxlength="32" value="${draft.name}" autocomplete="off" /></label><p>Fiktive Spielwerte für die Stadt. Die Startquote gilt nur beim Auslösen einer Welle.</p>` +
+      sliders(virusFields, draft) +
+      action("applyVirus", "check", "Speichern und aktivieren", "enabled") +
+      action("viruses", "x", "Abbrechen") +
+      (editing >= 0 && s.profiles.length > 1
+        ? action("removeVirus", "reset", "Profil löschen", "danger")
+        : "");
+  } else if (tabs[key]) {
+    body =
+      (key === "start"
+        ? "<p>Ein Neustart übernimmt die aktuellen Regler und Virusprofile. Der Vorlauf lässt Haushalte, Preise und Kontostand bereits vor dem Spielstart reagieren.</p>"
+        : key === "neighborhood"
+          ? "<p>100 % entspricht der Basismiete. Das stadtweite Mietniveau und der örtliche Wohnungsmangel wirken zusätzlich.</p>"
+          : "<p>Änderungen werden automatisch übernommen. Die Tagesbilanz wird beim nächsten Tageswechsel berechnet.</p>") +
+      sliders() +
+      (key === "start"
+        ? action("restart", "play", "Mit diesen Werten neu starten", "enabled")
+        : "") +
+      action("defaults", "reset", "Bereich zurücksetzen") +
+      action("sandbox", "next", "Zur Sandbox");
+  } else if (key === "family") {
     body +=
       action("sample", "users", "Anderen Haushalt ansehen") +
       action("district", "pin", "Zur Viertelstatistik");
   } else if (categories[key]) {
+    if (key === "health")
+      body += action(
+        "viruses",
+        "virus",
+        "Virusprofile · " + s.profiles[s.active].name,
+        "enabled",
+      );
     body +=
       (key === "society"
         ? action("randomFamily", "users", "Haushalt kennenlernen")
@@ -542,7 +601,9 @@ function show(key) {
       action("sample", "users", "Haushalt kennenlernen");
     if (key === "block")
       body +=
-        "<h3>Block umbauen</h3><p>Der Umbau kostet 250.000 €. Neue Kapazitäten gelten ab dem nächsten Tag.</p>" +
+        "<h3>Block umbauen</h3><p>Der Umbau kostet " +
+        euro(s.policy.buildPrice) +
+        ". Neue Kapazitäten gelten ab dem nächsten Tag.</p>" +
         Object.entries(zones)
           .map(([id, n]) =>
             action("build:" + id, id, n, id === selected.type ? "enabled" : ""),
@@ -579,16 +640,31 @@ function show(key) {
       );
   } else if (key === "sandbox") {
     body =
-      "<p>Teste einzelne Eingriffe oder kombiniere mehrere Ereignisse. Die Werte werden täglich neu berechnet.</p><h3>Szenarien</h3>" +
+      action("viruses", "virus", "Eigene Viren & Profile", "enabled") +
+      action("start", "play", "Startbedingungen") +
+      action("scenarios", "clock", "Zeit & Ereignisse") +
+      "<h3>Eingriffe</h3>" +
       action("outbreak", "virus", "Infektionswelle auslösen") +
-      action("crisis", "fall", "30 Tage Wirtschaftskrise") +
-      action("fund", "wallet", "5 Mio. € Finanzhilfe") +
-      action("nextday", "clock", "Einen Tag simulieren") +
-      "<h3>Parameter</h3>" +
-      Object.keys(settings)
+      action("crisis", "fall", s.policy.crisisDays + " Tage Wirtschaftskrise") +
+      action("fund", "wallet", num(s.policy.funds) + " Mio. € Finanzhilfe") +
+      action(
+        "nextday",
+        "clock",
+        s.policy.days === 1
+          ? "Einen Tag simulieren"
+          : s.policy.days + " Tage simulieren",
+      ) +
+      "<h3>Erweiterte Regeln</h3>" +
+      Object.keys(tabs)
+        .filter((id) => !["start", "scenarios"].includes(id))
+        .map((id) => action(id, ...tabs[id]))
+        .join("") +
+      "<h3>Grundregeln</h3>" +
+      Object.keys(categories)
         .map((id) => action(id, ...menus[id]))
         .join("") +
-      action("reset", "reset", "Neue Simulation", "danger");
+      action("save", "save", "Spielstand & Regelsätze") +
+      action("reset", "reset", "Alles auf Werkseinstellungen", "danger");
   } else if (key === "settings") {
     body =
       "<h3>Ansicht</h3>" +
@@ -625,7 +701,10 @@ function show(key) {
       "<h3>Spielstand als Datei</h3>" +
       action("export", "download", "JSON herunterladen") +
       action("import", "upload", "JSON laden") +
-      '<input type="file" hidden accept=".json" id="file">';
+      '<input type="file" hidden accept=".json" id="file"><h3>Regelsätze</h3><p>Übertrage nur Regler und Virusprofile auf eine andere Stadt. Die Bevölkerung und der bisherige Verlauf bleiben erhalten.</p>' +
+      action("rulesExport", "download", "Regelsatz exportieren") +
+      action("rulesImport", "upload", "Regelsatz anwenden") +
+      '<input type="file" hidden accept=".json" id="preset">';
   }
   side.innerHTML = `<div class="title">${icon(ic, 21)}<h2>${name}</h2>${btn("close", "x", "Schließen")}</div><div class="scroll">${body}</div>`;
   live();
@@ -638,6 +717,25 @@ function download(name, text) {
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2500);
+}
+function validRules({ policy, profiles, active }) {
+  return (
+    Array.isArray(profiles) &&
+    Number.isInteger(active) &&
+    profiles[active] &&
+    profiles.every(validProfile) &&
+    Object.values(settings)
+      .flat()
+      .every(
+        ([id, , min, max, step]) =>
+          Number.isFinite(policy[id]) &&
+          policy[id] >= min &&
+          policy[id] <= max &&
+          Math.abs(
+            (policy[id] - min) / step - Math.round((policy[id] - min) / step),
+          ) < 1e-6,
+      )
+  );
 }
 function load(next) {
   // Imported files may contain arbitrary HTML. Only accept the data schema from a saved simulation.
@@ -657,11 +755,12 @@ function load(next) {
   }
   if (
     !validate(next, sample) ||
+    !validRules(next) ||
     next.local.length !== 6 ||
     next.groups.length !== 3 ||
     next.blocks.length !== sample.blocks.length ||
-    next.history.length < 2 ||
-    next.people.length > 50000 ||
+    next.history.length < 1 ||
+    next.people.length > 60000 ||
     next.blocks.some(
       (b, i) =>
         !Object.hasOwn(zones, b.type) ||
@@ -673,12 +772,7 @@ function load(next) {
         !Object.hasOwn(icons, e.icon) ||
         !/^[a-z]+$/.test(e.color) ||
         /[<>]/.test(e.msg),
-    ) ||
-    Object.values(settings)
-      .flat()
-      .some(
-        ([id, , min, max]) => next.policy[id] < min || next.policy[id] > max,
-      )
+    )
   )
     throw Error("Datei ungültig");
   s = next;
@@ -701,7 +795,7 @@ document.addEventListener("click", (e) => {
   const [id, arg] = b.dataset.do.split(":");
   if (Object.hasOwn(menus, id) || Object.hasOwn(more, id))
     return show(view === id ? "" : id);
-  if (["reset", "load", "build"].includes(id)) {
+  if (["reset", "load", "build", "restart", "removeVirus"].includes(id)) {
     if (id === "build" && selected.type === arg) return;
     if (confirm !== b.dataset.do) {
       if (confirm) {
@@ -714,16 +808,68 @@ document.addEventListener("click", (e) => {
         (el) => el.dataset.do === confirm,
       );
       target.textContent =
-        id === "reset"
-          ? "Wirklich neu starten?"
-          : id === "load"
-            ? "Aktuelle Simulation ersetzen?"
-            : "Umbau bestätigen · " + zones[arg];
+        id === "removeVirus"
+          ? "Löschen bestätigen"
+          : id === "reset" || id === "restart"
+            ? "Wirklich neu starten?"
+            : id === "load"
+              ? "Aktuelle Simulation ersetzen?"
+              : "Umbau bestätigen · " + zones[arg];
       target.classList.add("danger");
       return;
     }
   }
   switch (id) {
+    case "restart":
+      load(
+        create(s.policy.seed, s.policy, structuredClone(s.profiles), s.active),
+      );
+      map?.control("home");
+      toast("Neue Stadt gestartet · pausiert");
+      break;
+    case "newVirus":
+    case "edit":
+      editing = id === "newVirus" ? -1 : +arg;
+      draft =
+        editing < 0
+          ? newProfile("Profil " + (s.profiles.length + 1))
+          : { ...s.profiles[editing] };
+      show("editor");
+      break;
+    case "applyVirus":
+      draft.name = $("#virusName").value.trim();
+      if (!validProfile(draft)) {
+        toast("Bitte Buchstaben, Zahlen, Leerzeichen oder ._- verwenden");
+        break;
+      }
+      if (
+        s.profiles.some(
+          (v, i) =>
+            i !== editing && v.name.toLowerCase() === draft.name.toLowerCase(),
+        )
+      ) {
+        toast("Name bereits vergeben");
+        break;
+      }
+      if (editing < 0) editing = s.profiles.length;
+      s.profiles[editing] = draft;
+      s.active = editing;
+      log(s, draft.name + " aktiviert", "virus", "red");
+      show("viruses");
+      refresh();
+      toast("Virusprofil aktiviert");
+      break;
+    case "activate":
+      s.active = +arg;
+      log(s, s.profiles[s.active].name + " aktiviert", "virus", "red");
+      show("viruses");
+      refresh();
+      break;
+    case "removeVirus":
+      s.profiles.splice(editing, 1);
+      if (s.active >= editing) s.active = Math.max(0, s.active - 1);
+      show("viruses");
+      break;
     case "randomFamily":
     case "sample": {
       const pool =
@@ -792,7 +938,7 @@ document.addEventListener("click", (e) => {
       break;
     case "build":
       selected.type = arg;
-      s.cash -= 250000;
+      s.cash -= s.policy.buildPrice;
       s.metrics.cash = s.cash;
       log(s, "Neubau · " + zones[arg], "tower", "blue");
       map?.rebuild(s);
@@ -801,31 +947,43 @@ document.addEventListener("click", (e) => {
       toast("Block umgebaut");
       break;
     case "outbreak":
-      for (const h of s.people) if (h.id % 8 === 0) h.sick = 1;
-      log(s, "Infektionswelle ausgelöst", "virus", "red");
-      nextDay();
-      toast("Infektionswelle · ein Tag simuliert");
+      wave(s);
+      if (layer !== "normal") map?.overlay(layer);
+      refresh();
+      toast(s.profiles[s.active].name + " · ein Tag simuliert");
       break;
     case "crisis":
-      s.crisis = 30;
+      s.crisis = s.policy.crisisDays;
       log(s, "Wirtschaftskrise ausgelöst", "fall", "red");
       refresh();
-      toast("Krise für 30 Tage aktiviert");
+      toast("Krise für " + s.crisis + " Tage aktiviert");
       break;
     case "fund":
-      s.cash += 5e6;
+      s.cash += s.policy.funds * 1e6;
       s.metrics.cash = s.cash;
-      log(s, "5 Mio. € Finanzhilfe", "wallet");
+      log(s, num(s.policy.funds) + " Mio. € Finanzhilfe", "wallet");
       refresh();
       toast("Finanzhilfe verbucht");
       break;
     case "nextday":
+      for (let i = 1; i < s.policy.days; i++) step(s);
       nextDay();
       toast(date(s.day));
       break;
     case "reset":
       load(create());
       map?.control("home");
+      break;
+    case "rulesExport": {
+      const { policy, profiles, active } = s;
+      download(
+        "stadtlabor-regeln.json",
+        JSON.stringify({ policy, profiles, active }, null, 2),
+      );
+      break;
+    }
+    case "rulesImport":
+      $("#preset").click();
       break;
     case "store":
       try {
@@ -873,9 +1031,9 @@ document.addEventListener("input", (e) => {
   const t = e.target,
     id = t.dataset.param;
   if (id) {
-    s.policy[id] = +t.value;
-    $("#out-" + id).textContent =
-      num(+t.value, 2) + settings[view].find((a) => a[0] === id)[6];
+    const target = view === "editor" ? draft : s.policy;
+    target[id] = +t.value;
+    document.querySelector('[data-number="' + id + '"]').value = t.value;
     t.style.setProperty(
       "--fill",
       (100 * (t.value - t.min)) / (t.max - t.min) + "%",
@@ -883,14 +1041,36 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.dataset.number) {
+    const input = e.target;
+    const slider = document.querySelector(
+      '[data-param="' + input.dataset.number + '"]',
+    );
+    if (input.value !== "" && Number.isFinite(+input.value))
+      slider.value = input.value;
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   if (e.target.id === "metric") {
     metric = e.target.value;
     live();
   }
+  if (e.target.id === "preset" && e.target.files[0]) {
+    try {
+      const f = e.target.files[0];
+      if (f.size > 1e6) throw Error();
+      const { policy, profiles, active } = JSON.parse(await f.text());
+      if (!validRules({ policy, profiles, active })) throw Error();
+      Object.assign(s, { policy, profiles, active });
+      toast("Regelsatz und Virusprofile übernommen");
+    } catch {
+      toast("Ungültiger Regelsatz");
+    }
+    e.target.value = "";
+  }
   if (e.target.id === "file" && e.target.files[0]) {
     try {
       const f = e.target.files[0];
-      if (f.size > 12000000) throw Error();
+      if (f.size > 25000000) throw Error();
       load(JSON.parse(await f.text()));
     } catch {
       toast("Ungültiger Spielstand");
@@ -898,11 +1078,12 @@ document.addEventListener("change", async (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.type === "number") e.target.blur();
   if (e.key === "Escape") show("");
   if (
     e.code === "Space" &&
     !e.repeat &&
-    !e.target.matches("input,select,button")
+    !e.target.matches("input,select,button,textarea")
   ) {
     e.preventDefault();
     paused = !paused;
@@ -916,7 +1097,7 @@ function frame(t) {
   const dt = Math.min(0.5, (t - last) / 1000);
   last = t;
   if (!paused && !document.hidden) {
-    s.hour += dt * speed * 0.65;
+    s.hour += (dt * speed * 24) / s.policy.clockRate;
     motion += dt * Math.min(speed, 3);
     if (s.hour >= 24) {
       s.hour -= 24;

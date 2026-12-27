@@ -5,7 +5,9 @@
   "scripts": {
     "test": "node --test",
     "build": "vite build --base=./ --outDir docs",
-    "dev": "vite"
+    "dev": "vite",
+    "standalone": "npm run build && node scripts/standalone.mjs",
+    "browser": "node scripts/browser.mjs"
   },
   "type": "module",
   "dependencies": {

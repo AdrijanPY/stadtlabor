@@ -1,3 +1,4 @@
+import { tuning, newProfile, defaultValues } from "./rules.js";
 export const districts = [
   "Westend",
   "Altstadt",
@@ -17,6 +18,7 @@ export const zones = {
 };
 export const classes = ["Niedrig", "Mittel", "Hoch"];
 export const settings = {
+  ...tuning,
   society: [
     ["welfare", "Sozialhilfe", 0, 1600, 50, 650, " €"],
     ["school", "Bildungsausgaben", 0, 200, 5, 100, "%"],
@@ -44,7 +46,7 @@ export const settings = {
     ["bike", "Radwege", 0, 100, 5, 35, "%"],
   ],
   nature: [
-    ["clean", "Erneuerbare Energie", 0, 100, 5, 38, "%"],
+    ["clean", "Erneuerbare Energie", 0, 100, 1, 38, "%"],
     ["trees", "Stadtbegrünung", 0, 100, 5, 50, "%"],
     ["waste", "Abfallentsorgung", 0, 150, 5, 100, "%"],
   ],
@@ -114,30 +116,41 @@ export function log(s, msg, icon = "info", color = "mint") {
 function family(s, d) {
   const r = () => random(s),
     grade = r();
-  const k =
-    grade < [0.53, 0.32, 0.22, 0.3, 0.37, 0.16][d]
-      ? 0
-      : grade < [0.91, 0.85, 0.63, 0.81, 0.78, 0.55][d]
-        ? 1
-        : 2;
+  const p = s.policy;
+  const low = [0.53, 0.32, 0.22, 0.3, 0.37, 0.16][d];
+  const high = [0.09, 0.15, 0.37, 0.19, 0.22, 0.45][d];
+  const weights = [
+    (low * p.lowShare) / 100,
+    1 - low - high,
+    (high * p.highShare) / 100,
+  ];
+  const value = grade * (weights[0] + weights[1] + weights[2]);
+  const k = value < weights[0] ? 0 : value < weights[0] + weights[1] ? 1 : 2;
   return {
     id: ++s.serial,
     d,
     k,
     belong: 45 + 30 * r(),
     birthday: Math.floor(r() * 365),
-    size: 1 + Math.floor(r() * 3.4),
-    age: 18 + Math.floor(r() * 64),
-    employed: r() > 0.06,
+    size: 1 + Math.floor(r() * (p.occupants === 4 ? 3.4 : p.occupants)),
+    age: p.minAge + Math.floor(r() * (82 - p.minAge)),
+    employed: r() > p.unemployed / 100,
     skill: r(),
-    savings: Math.floor(r() * [4100, 14000, 47000][k]),
+    savings: Math.floor(((r() * p.reserves) / 100) * [4100, 14000, 47000][k]),
     sick: r() < 0.012 ? 1 : 0,
     happy: 78,
   };
 }
-export function create(seed = 4891) {
+export function create(
+  seed = 4891,
+  options = {},
+  profiles = [newProfile()],
+  active = 0,
+) {
   const s = {
     seed,
+    profiles,
+    active,
     serial: 0,
     day: 0,
     hour: 8,
@@ -148,22 +161,23 @@ export function create(seed = 4891) {
     cash: 12840000,
     prices: 1,
     demand: 1,
-    policy: Object.fromEntries(
-      Object.values(settings)
-        .flat()
-        .map((a) => [a[0], a[5]]),
-    ),
+    policy: {
+      ...defaultValues(Object.values(settings).flat()),
+      ...options,
+      seed,
+    },
     crisis: 0,
   };
+  s.cash = s.policy.money * 1e6;
   const cap = capacities(s);
   for (let d = 0; d < 6; d++)
     for (
       let n = 0;
-      n < Math.round((cap.local[d].homes * 8100) / cap.homes);
+      n < Math.round((cap.local[d].homes * s.policy.initial) / cap.homes);
       n++
     )
       s.people.push(family(s, d));
-  for (let i = 0; i < 16; i++) step(s);
+  for (let i = 0; i < s.policy.warmup; i++) step(s);
   s.events = [];
   log(s, "Stadthaushalt aktualisiert", "wallet", "blue");
   s.hour = 9;
@@ -180,10 +194,14 @@ export function capacities(s) {
         s.blocks.filter((b) => (d == null || b.d === d) && b.type === t).length,
       ]),
     );
-  const c = counts(),
-    beds = Math.round((13 * c.clinic * s.policy.care) / 100);
+  const p = s.policy,
+    c = counts(),
+    beds = Math.round((p.beds * c.clinic * s.policy.care) / 100);
   const space = (a) =>
-    a.housing * 305 + a.villa * 108 + a.shop * 155 + a.tower * 115;
+    a.housing * p.homes +
+    a.villa * p.villaHomes +
+    a.shop * p.shopHomes +
+    a.tower * p.towerHomes;
   return {
     c,
     beds,
@@ -213,47 +231,48 @@ export function step(s) {
     p = s.policy,
     { local, c, beds, homes } = capacities(s),
     last = s.metrics || { pop: 18000, sick: 180, happy: 78, jobless: 6 };
+  const v = s.profiles[s.active];
   s.day++;
   const jobs = Math.round(
-    (c.tower * 430 +
-      c.shop * 176 +
-      c.school * 58 +
-      c.clinic * 108 +
-      c.park * 12) *
+    (c.tower * p.towerJobs +
+      c.shop * p.shopJobs +
+      c.school * p.schoolJobs +
+      c.clinic * p.clinicJobs +
+      c.park * p.parkJobs) *
       s.demand *
-      (s.crisis ? 0.73 : 1),
+      (s.crisis ? 1 - p.jobLoss / 100 : 1),
   );
 
   const bus = clamp(
-    ((p.buses * 75) / (last.pop + 1)) * (1.65 - 0.18 * p.fare),
+    ((p.buses * p.busCapacity) / (last.pop + 1)) * (1.65 - 0.18 * p.fare),
     0,
     0.68,
   );
   const bike = clamp(0.05 + p.bike * 0.0027, 0, 0.89 - bus);
   const taxi = clamp(
-    (p.taxis * 7) / (1 + last.pop),
+    (p.taxis * p.taxiCapacity) / (1 + last.pop),
     0,
     Math.max(0, 0.89 - bike - bus),
   );
   const cars = clamp(1 - bus - bike - Math.max(0, taxi) - 0.11);
   const traffic = clamp(
     ((cars + 0.85 * Math.max(0, taxi)) * (1 - 0.005 * p.remote) * last.pop) /
-      11800 +
+      p.capacity +
       p.buses / 1160,
     0,
     1,
   );
   const air = clamp(
     84 -
-      traffic * 34 -
+      (traffic * 34 * p.emission) / 100 -
       (100 - p.clean) * 0.28 +
-      c.park * 0.9 +
+      (c.park * 0.9 * p.greenFactor) / 100 +
       p.trees * 0.14 -
       (100 - p.waste) * 0.15,
     1,
     100,
   );
-  const load = (last.sick * 0.13) / (beds + 1);
+  const load = (last.sick * v.hospital) / 100 / (beds + 1);
   const school = (c.school * p.school) / 500;
   const prev = s.local || districts.map(() => last);
   const city = group(),
@@ -279,8 +298,9 @@ export function step(s) {
     seekers = [];
   for (const h of s.people) {
     if (h.birthday === s.day % 365) h.age++;
-    if (h.age >= 67) continue;
-    if (h.employed && r() < 0.002 + (s.crisis ? 0.004 : 0)) h.employed = false;
+    if (h.age >= p.retire) continue;
+    if (h.employed && r() < p.layoff / 100 + (s.crisis ? 0.004 : 0))
+      h.employed = false;
     (h.employed ? employees : seekers).push(h);
   }
   while (employees.length > jobs) {
@@ -293,7 +313,7 @@ export function step(s) {
   while (vacancies > 0 && seekers.length) {
     const i = Math.floor(r() * seekers.length),
       h = seekers[i];
-    if (r() < 0.044 * (0.46 + h.skill + bus + h.belong * 0.005)) {
+    if (r() < (p.hire / 100) * (0.46 + h.skill + bus + h.belong * 0.005)) {
       h.employed = true;
       vacancies--;
     }
@@ -304,15 +324,14 @@ export function step(s) {
     const a = local[h.d],
       b = prev[h.d],
       k = h.k,
-      retired = h.age >= 67;
+      retired = h.age >= p.retire;
     const pressure = clamp(
       ((b.families || 0) - a.homes) / Math.max(100, a.homes),
       -0.5,
       1,
     );
     const rent =
-      (([495, 780, 1150][k] *
-        [0.81, 0.94, 1.28, 1.08, 0.92, 1.21][h.d] *
+      (((([495, 780, 1150][k] * p["district" + h.d]) / 100) *
         (0.68 + h.size * 0.15) *
         p.rent) /
         100) *
@@ -326,35 +345,47 @@ export function step(s) {
         h.sick = 0;
     } else if (
       r() <
-      (((strain + 0.0006) * 0.35 * p.risk) / 100) *
+      (((strain + 0.0006) * 0.35 * p.risk * v.intensity) / 100 / 100) *
         (1 - p.prevention * 0.007) *
         (1 - p.remote * 0.004) *
         (1 + bus * 0.4 + (100 - air) * 0.003)
     )
       h.sick = 1;
     if (!retired) {
-      if (k < 2 && r() < 0.00038 * school * (0.6 + h.skill)) {
+      if (
+        k < 2 &&
+        r() < (p.promote / 100) * 0.00038 * school * (0.6 + h.skill)
+      ) {
         h.k++;
         h.skill = 0.3;
       }
     }
     const salary =
-      Math.max(p.wage, [1800, 3180, 6050][k] * (0.78 + 0.44 * h.skill)) *
-      (h.size >= 3 ? 1.48 : 1);
+      Math.max(
+        p.wage,
+        [p.lowWage, p.mediumWage, p.highWage][k] * (0.78 + 0.44 * h.skill),
+      ) * (h.size >= 3 ? 1.48 : 1);
     const gross = retired
-      ? salary * 0.59
+      ? (salary * p.pension) / 100
       : h.employed
-        ? salary * (h.sick ? 0.75 : 1)
+        ? salary * (h.sick ? 1 - v.wageLoss / 100 : 1)
         : 0;
     const benefit =
-      (gross === 0 ? p.welfare : 0) + (gross < 2300 ? p.housing : 0);
+      (gross === 0 ? p.welfare : 0) + (gross < p.limit ? p.housing : 0);
     const net = gross * (1 - p.tax / 100) + benefit;
     const costs =
-      (260 + 165 * h.size + bus * p.fare * 32 + cars * 170) * s.prices;
+      (p.basic * (0.75 + p.energy * 0.0025) +
+        p.personal * h.size * (0.7 + p.imports * 0.003) +
+        bus * p.fare * 32 +
+        cars * p.carCost) *
+      s.prices;
     const surplus = net - rent - costs;
     const shops =
-      Math.max(0, Math.min(surplus * 0.48, (150 + k * 350) * s.prices)) *
-      (1 - h.sick * 0.38);
+      Math.max(
+        0,
+        Math.min((surplus * p.spend) / 100, (150 + k * 350) * s.prices),
+      ) *
+      (1 - (h.sick * v.shoppingLoss) / 100);
     h.savings +=
       (surplus - shops + (Math.min(0, h.savings) * p.interest) / 1200) / 30;
     const poor = net < rent + costs;
@@ -377,7 +408,12 @@ export function step(s) {
         100,
       ) -
         h.belong);
-    const safety = clamp(1 - (b.poor || 0) / 160 + (a.school + a.park) * 0.014);
+    const safety = clamp(
+      1 -
+        (last.crime || 0) * 0.005 -
+        (b.poor || 0) / 160 +
+        (a.school + a.park) * 0.014,
+    );
     const target = clamp(
       40 +
         h.belong * 0.12 +
@@ -386,7 +422,7 @@ export function step(s) {
         safety * 9 +
         clamp(surplus / 900, -1, 1) * 15 +
         (bus - traffic) * 10 -
-        h.sick * 23 -
+        h.sick * v.moodLoss -
         (h.savings < 0 ? 13 : 0) -
         (h.employed || retired ? 0 : 12) -
         pressure * 6,
@@ -396,7 +432,7 @@ export function step(s) {
     h.happy += 0.16 * (target - h.happy);
     if (
       (h.savings < 0 || h.happy < 46 || pressure > 0) &&
-      r() < 0.003 + clamp(pressure) * 0.008
+      r() < (p.relocation / 100) * (0.003 + clamp(pressure) * 0.008)
     ) {
       const dest = local.findIndex(
         (l, d) => l.homes > prev[d].families * 1.05 && d !== h.d,
@@ -445,9 +481,9 @@ export function step(s) {
   const expenses =
     aid / 30 +
     p.social * 88 +
-    city.pop * 7.1 +
-    12000 +
-    p.buses * 140 +
+    city.pop * p.publicCost +
+    p.police * 120 +
+    p.buses * p.busCost +
     p.taxis * 6 +
     p.school * 8 * c.school +
     p.care * 12 * c.clinic +
@@ -458,23 +494,32 @@ export function step(s) {
     p.prevention * 60 +
     (Math.max(0, -s.cash) * p.interest) / 36500;
   const revenue =
-    tax / 30 + (spend * 0.14) / 30 + city.pop * bus * p.fare * 0.45;
+    tax / 30 + (spend * p.salesTax) / 100 / 30 + city.pop * bus * p.fare * 0.45;
   const balance = revenue - expenses;
   s.cash += balance;
   const consumption = spend / 30;
   s.demand +=
     0.03 *
     (clamp(
-      ((0.57 + spend / 11300000 / s.prices) * p.growth) / 100 -
+      ((0.32 + p.trade * 0.0025 + spend / 11300000 / s.prices) * p.growth) /
+        100 -
         p.interest * 0.007,
       0.35,
       1.85,
     ) -
       s.demand);
-  s.prices = clamp(s.prices * (1 + (s.demand - 1) * 0.0007), 0.68, 1.8);
+  s.prices = clamp(
+    s.prices * (1 + ((s.demand - 1) * 0.0007 * p.priceSpeed) / 100),
+    0.68,
+    1.8,
+  );
   const inequality = groups[2].income / Math.max(1, groups[0].income);
   const crime = clamp(
-    city.poor * 0.34 + city.jobless * 0.47 + (100 - city.happy) * 0.18 - school,
+    city.poor * 0.34 +
+      city.jobless * 0.47 +
+      (100 - city.happy) * 0.18 -
+      school +
+      (100 - p.police) * 0.08,
     0,
     100,
   );
@@ -487,7 +532,7 @@ export function step(s) {
     bike: bike * 100,
     taxi: Math.max(taxi, 0) * 100,
     beds,
-    patients: Math.round(city.sick * 0.13),
+    patients: Math.round((city.sick * v.hospital) / 100),
     jobs,
     homes,
     consumption,
@@ -506,7 +551,10 @@ export function step(s) {
   s.history.push({ ...s.metrics, day: s.day });
   if (s.history.length > 365) s.history.shift();
   if (s.crisis && !--s.crisis) log(s, "Wirtschaftskrise beendet", "wallet");
-  if (city.sick * 0.13 > beds && last.sick * 0.13 <= (last.beds || 0))
+  if (
+    (city.sick * v.hospital) / 100 > beds &&
+    (last.sick * v.hospital) / 100 <= (last.beds || 0)
+  )
     log(s, "Kliniken überlastet", "health", "red");
   if (s.cash < 0 && s.cash - balance >= 0)
     log(s, "Stadtkasse im Minus", "wallet", "red");
@@ -522,4 +570,11 @@ export function step(s) {
       "wallet",
       balance < 0 ? "orange" : "mint",
     );
+}
+
+export function wave(s) {
+  const v = s.profiles[s.active];
+  for (const h of s.people) if (random(s) < v.wave / 100) h.sick = 1;
+  log(s, v.name + " · Infektionswelle", "virus", "red");
+  step(s);
 }
