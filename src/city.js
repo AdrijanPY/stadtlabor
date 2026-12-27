@@ -1,3 +1,4 @@
+import { residentMap } from "./resident-map.js";
 import * as T from "three";
 import { random } from "./sim.js";
 
@@ -27,7 +28,7 @@ const cars = [
 const foliage = [0x68ae47, 0x439151, 0x87bb46, 0x9dcb4d, 0x49a158, 0x2c8b60];
 const walls = [0xffe6bb, 0xfff6da, 0xe3baa0, 0xf6d8b5, 0xffce92, 0xf5f1dc];
 const roofs = [0xdb6647, 0xbb5338, 0xf4995b, 0xc05338, 0x58778b];
-export function city(el, select) {
+export function city(el, select, personSelect) {
   const scene = new T.Scene(),
     cam = new T.OrthographicCamera(-50, 50, 30, -30, 0.1, 550);
   const renderer = new T.WebGLRenderer({
@@ -372,6 +373,30 @@ export function city(el, select) {
   function block({ x, z, type }) {
     roads(x, z);
     if (type === "park") return park(x, z);
+    if (type === "station" || type === "centre") {
+      const station = type === "station",
+        accent = station ? 0x2561c4 : 0x9e5fc1;
+      building(x, z - 3.3, 14, 8, 3, "school");
+      box(x, 3.45, z + 0.95, 14.25, 0.8, 0.4, accent);
+      box(x, 2.2, z + 1.6, 5, 0.25, 2.3, accent);
+      for (const j of [-1, 1])
+        box(x + j * 2, 1.2, z + 2.5, 0.15, 2, 0.15, iron);
+      if (station) {
+        for (let j = -2; j < 3; j++) {
+          box(x + 3 * j, 0.55, z + 5.8, 1.3, 0.65, 2.65, milk);
+          box(x + 3 * j, 1, z + 5.8, 1.1, 0.52, 1.46, glass);
+          box(x + 3 * j, 1.31, z + 5.8, 0.97, 0.23, 0.46, accent);
+        }
+        box(x + 5.9, 4.2, z + 2, 0.16, 8, 0.16, iron);
+        box(x + 6.95, 7.6, z + 2, 2, 1.12, 0.1, accent);
+      } else {
+        box(x, 0.35, z + 5.4, 4.6, 0.3, 4.6, 0xdbc792, 0, round);
+        for (const j of [-6, -4, 4, 6]) tree(x + j, z + 5, 3.6);
+        for (const j of [-1, 0, 1])
+          box(x + j * 2, 4.05, z + 1, 0.9, 1.6, 0.24, milk);
+      }
+      return;
+    }
     if (type === "tower") {
       tower(x - 4, z - 4, 6.8, 7.5, z === -12 ? 16 : 10, 1);
       tower(x + 4.25, z - 3.8, 6.5, 6.9, z === -12 ? 11 : 8, 0);
@@ -451,6 +476,7 @@ export function city(el, select) {
     selection,
     dirty = true,
     lastTime = -1;
+  const patients = residentMap(el, () => state, project, personSelect);
   function rebuild(s) {
     state = s;
     staticScene.children.forEach((m) => m.dispose());
@@ -478,16 +504,19 @@ export function city(el, select) {
       m.material.dispose();
     });
     tiles = [];
-    if (!key) return;
+    patients.refresh(key === "patients");
+    if (!key || key === "normal" || key === "patients") return;
     for (const b of state.blocks) {
       const m = new T.Mesh(cube, tint.clone()),
         v = state.local[b.d];
       const ratio =
-        key === "sick"
-          ? (v.sick / (1 + v.pop)) * 35
-          : key === "income"
-            ? (v.income - 1600) / 2200
-            : v.happy / 100;
+        key === "safety"
+          ? v.safety / 100
+          : key === "sick"
+            ? (v.sick / (1 + v.pop)) * 35
+            : key === "income"
+              ? (v.income - 1600) / 2200
+              : v.happy / 100;
       m.material.color.setHSL(
         T.MathUtils.clamp(key === "sick" ? 1 - ratio : ratio, 0, 1) * 0.34,
         0.93,
@@ -535,7 +564,9 @@ export function city(el, select) {
         ? "bus"
         : i % 4 === 1
           ? "taxi"
-          : "car";
+          : i % 11 === 0
+            ? "patrol"
+            : "car";
     dots.push({
       vertical,
       lane,
@@ -544,7 +575,14 @@ export function city(el, select) {
       n: r(),
       speed: person ? 0.9 + r() * 0.6 : kind === "bus" ? 3 : 3 + r() * 2,
       offset: r() * 185,
-      c: kind === "bus" ? 0x1e99db : kind === "taxi" ? 0xffc321 : pick(cars),
+      c:
+        kind === "patrol"
+          ? 0x2265cc
+          : kind === "bus"
+            ? 0x1e99db
+            : kind === "taxi"
+              ? 0xffc321
+              : pick(cars),
     });
   }
   function move(time) {
@@ -554,6 +592,10 @@ export function city(el, select) {
         person = kind === "walk",
         bus = kind === "bus";
       if (
+        (kind === "patrol" &&
+          o.n >=
+            (state.policy.patrols * Math.min(1, state.policy.police / 100)) /
+              24) ||
         (bus && o.n >= state.policy.buses / 102) ||
         (kind === "taxi" && o.n >= state.policy.taxis / 290) ||
         (kind === "car" && o.n > state.metrics.traffic / 76)
@@ -599,6 +641,10 @@ export function city(el, select) {
         if (bus)
           for (let j = -2; j <= 2; j++)
             part(0.87, 0.09, 0.68, 0.89, c, j * 0.82);
+        if (kind === "patrol") {
+          part(0.88, 1.12, 0.16, 0.9, milk);
+          part(1.06, 0.28, 0.2, 0.8, 0x219aff);
+        }
         if (kind === "taxi") part(0.99, 0.37, 0.16, 0.36, 0xffde44);
         part(0.38, 0.06, 0.13, 0.76, 0xfff0c2, (length / 2) * side);
       }
@@ -715,6 +761,7 @@ export function city(el, select) {
   el.onpointerup = (e) => {
     pointers.delete(e.pointerId);
     if (dragged || pointers.size) return;
+    if (patients.hit(e.clientX, e.clientY)) return;
     picker.setFromCamera(
       {
         x: (e.clientX / innerWidth) * 2 - 1,
@@ -733,6 +780,7 @@ export function city(el, select) {
       );
   };
   function render(t, visible) {
+    patients.draw(t);
     if (!dirty && visible === movers.visible && (!visible || t === lastTime))
       return;
     dirty = false;
@@ -743,6 +791,14 @@ export function city(el, select) {
   }
   return {
     render,
+    focus(block) {
+      if (block) {
+        cx = block.x;
+        cz = block.z;
+        zoom = Math.max(zoom, 1.4);
+        update();
+      }
+    },
     rebuild,
     highlight,
     control,

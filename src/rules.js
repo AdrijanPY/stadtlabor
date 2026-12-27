@@ -22,7 +22,6 @@ export const tuning = {
     ["hire", "Einstellungschance", 0, 40, 0.2, 4.4, "%"],
     ["promote", "Sozialer Aufstieg", 0, 500, 10, 100, "%"],
     ["relocation", "Umzugsbereitschaft", 0, 400, 10, 100, "%"],
-    ["police", "Öffentliche Sicherheit", 0, 200, 5, 100, "%"],
   ],
   households: [
     ["basic", "Grundbedarf je Haushalt", 0, 1500, 10, 260, " €"],
@@ -104,7 +103,7 @@ export const symptoms = [
   ["breath", "Atemnot"],
 ];
 export const impacts = [
-  ["wave", "Startquote der Welle", 0, 100, 0.5, 12.5, "%"],
+  ["wave", "Startpersonen", 1, 500, 1, 1, ""],
   ["wageLoss", "Lohnausfall", 0, 100, 1, 25, "%"],
   ["shoppingLoss", "Konsumrückgang", 0, 100, 1, 38, "%"],
   ["moodLoss", "Zufriedenheitsverlust", 0, 90, 1, 23, " Punkte"],

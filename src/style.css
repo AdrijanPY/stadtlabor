@@ -1099,3 +1099,75 @@ input[type="text"] {
     font-size: 12px;
   }
 }
+#residentMap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+#patientLegend {
+  top: calc(var(--head) + var(--edge) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 16px;
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+}
+#patientLegend button {
+  width: 34px;
+  height: 32px;
+}
+.patientDot,
+.contactDot {
+  height: 11px;
+  width: 11px;
+  border-radius: 50%;
+  background: #ff385c;
+  border: 1px solid white;
+}
+.contactDot {
+  border: 2px solid #ffcf55;
+  background: transparent;
+  margin-left: 6px;
+}
+.caseRow {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.caseRow strong {
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  #patientLegend {
+    max-width: calc(100% - 16px);
+    font-size: 11px;
+    gap: 5px;
+    padding: 5px 7px;
+  }
+  .open #patientLegend {
+    display: none;
+  }
+}
+@media (max-width: 390px) {
+  #patientLegend {
+    font-size: 10px;
+    gap: 4px;
+  }
+  #patientLegend button {
+    width: 28px;
+  }
+  .contactDot {
+    margin-left: 0;
+  }
+}
+@media (min-width: 761px) {
+  body:has(#patientLegend:not([hidden])) #toast {
+    top: calc(var(--head) + var(--edge) + 70px);
+  }
+}

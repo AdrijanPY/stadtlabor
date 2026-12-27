@@ -1,4 +1,11 @@
-import { progress, contagious, ill, burden, stages, daily } from "./health.js";
+import { communityRules, civicDefaults, civicDay } from "./community.js";
+import {
+  contactDefaults,
+  encounters,
+  residents,
+  schedule,
+} from "./contacts.js";
+import { contagious, ill, burden, stages, daily } from "./health.js";
 import { tuning, newProfile, defaultValues } from "./rules.js";
 export const districts = [
   "Westend",
@@ -16,10 +23,13 @@ export const zones = {
   park: "Stadtpark",
   clinic: "Klinik",
   school: "Schule",
+  station: "Polizeiwache",
+  centre: "Gemeindezentrum",
 };
 export const classes = ["Niedrig", "Mittel", "Hoch"];
 export const settings = {
   ...tuning,
+  ...communityRules,
   society: [
     ["welfare", "Sozialhilfe", 0, 1600, 50, 650, " €"],
     ["school", "Bildungsausgaben", 0, 200, 5, 100, "%"],
@@ -35,7 +45,7 @@ export const settings = {
     ["interest", "Kreditzins", 0, 15, 0.5, 3, "%"],
   ],
   health: [
-    ["risk", "Infektionsdruck", 0, 200, 5, 65, "%"],
+    ["risk", "Kontaktrisiko", 0, 200, 5, 65, "%"],
     ["prevention", "Vorsorge", 0, 100, 5, 40, "%"],
     ["care", "Klinikbudget", 0, 200, 5, 100, "%"],
     ["remote", "Homeoffice", 0, 100, 5, 20, "%"],
@@ -89,6 +99,10 @@ function makeBlocks() {
         ][((i + 4) * 7 + (j + 4) * 11) % 17];
         type =
           {
+            "-2,1": "station",
+            "3,1": "station",
+            "1,-2": "centre",
+            "-3,-1": "centre",
             "0,-1": "tower",
             "0,0": "park",
             "1,0": "clinic",
@@ -104,7 +118,6 @@ function makeBlocks() {
             "-1,-2": "park",
             "3,0": "tower",
             "3,-1": "park",
-            "1,-2": "shop",
           }[i + "," + j] || type;
         blocks.push({ x, z, d, type });
       }
@@ -128,7 +141,7 @@ function family(s, d) {
   const value = grade * (weights[0] + weights[1] + weights[2]);
   const k = value < weights[0] ? 0 : value < weights[0] + weights[1] ? 1 : 2;
   const sick = 0;
-  return {
+  const h = {
     id: ++s.serial,
     d,
     k,
@@ -145,6 +158,8 @@ function family(s, d) {
     resolved: 0,
     happy: 78,
   };
+  h.members = residents(h);
+  return h;
 }
 export function create(
   seed = 4891,
@@ -157,6 +172,10 @@ export function create(
     profiles,
     active,
     enabled: false,
+    version: 2,
+    chain: [],
+    blotter: [],
+    beliefs: [],
     serial: 0,
     day: 0,
     hour: 8,
@@ -183,6 +202,7 @@ export function create(
       n++
     )
       s.people.push(family(s, d));
+  schedule(s, { ...contactDefaults, ...civicDefaults, bus: 30 });
   for (let i = 0; i < s.policy.warmup; i++) step(s);
   s.events = [];
   log(s, "Stadthaushalt aktualisiert", "wallet", "blue");
@@ -223,6 +243,7 @@ function group() {
     pop: 0,
     sick: 0,
     ...stages,
+    ...civicDefaults,
     income: 0,
     happy: 0,
     workers: 0,
@@ -237,7 +258,7 @@ export function step(s, startWave = false) {
   const r = () => random(s),
     p = s.policy,
     { local, c, beds, homes } = capacities(s),
-    last = s.metrics || { pop: 18000, sick: 180, happy: 78, jobless: 6 };
+    last = s.metrics || { pop: 18000, sick: 0, happy: 78, jobless: 6 };
   const v = s.profiles[s.active];
   s.day++;
   const jobs = Math.round(
@@ -245,7 +266,9 @@ export function step(s, startWave = false) {
       c.shop * p.shopJobs +
       c.school * p.schoolJobs +
       c.clinic * p.clinicJobs +
-      c.park * p.parkJobs) *
+      c.park * p.parkJobs +
+      c.station * 35 +
+      c.centre * 20) *
       s.demand *
       (s.crisis ? 1 - p.jobLoss / 100 : 1),
   );
@@ -279,18 +302,16 @@ export function step(s, startWave = false) {
     1,
     100,
   );
-  const report = { ...daily, totalDeaths: last.totalDeaths || 0 };
+  const report = {
+    ...daily,
+    ...contactDefaults,
+    totalDeaths: last.totalDeaths || 0,
+  };
   const severity = burden(v);
   const hospitalPressure = Math.min(
     1,
     Math.max(0, ((last.patients || 0) - beds) / (beds + 1)),
   );
-  const spread =
-    ((((Number(s.enabled) * p.risk) / 100) * v.infectivity) / 100) *
-    (1 - p.prevention * 0.007) *
-    (1 - p.remote * 0.004) *
-    (1 + bus * 0.4 + (100 - air) * 0.003);
-  const waveChance = startWave && s.enabled ? v.wave / 100 : 0;
   const school = (c.school * p.school) / 500;
   const prev = s.local || districts.map(() => last);
   const city = group(),
@@ -301,6 +322,17 @@ export function step(s, startWave = false) {
     aid = 0,
     leaving = 0,
     arrive = 0;
+  // Shuffling venue groups must not consume the random stream for jobs or policing.
+  const contactRng = {
+    seed: (s.policy.seed ^ Math.imul(2654435761, s.day)) >>> 0,
+  };
+  encounters(s, report, () => random(contactRng), startWave);
+  s.people = s.people.filter((h) => {
+    if (h.members.some((a) => a.dead))
+      h.members = h.members.filter((a) => !a.dead);
+    h.size = h.members.length;
+    return h.size > 0;
+  });
   const free = Math.max(0, homes - s.people.length);
   for (let i = 0; i < Math.min(free, p.inflow); i++) {
     if (r() < clamp((last.happy - 25) / 80 - last.jobless * 0.009)) {
@@ -311,16 +343,6 @@ export function step(s, startWave = false) {
       }
     }
   }
-  const chances = prev.map((b) => {
-    const share =
-      (0.35 * (last.infectious || 0)) / (1 + last.pop) +
-      (0.65 * (b.infectious || 0)) / (1 + b.pop);
-    return 1 - (1 - waveChance) * (1 - clamp(share * spread));
-  });
-  s.people = s.people.filter((h) => {
-    progress(h, v, chances[h.d], r, report);
-    return h.size > 0;
-  });
   // Fill available jobs after retirement, turnover and layoffs. Shuffle to avoid district-order bias.
   const employees = [],
     seekers = [];
@@ -365,7 +387,28 @@ export function step(s, startWave = false) {
         100) *
       (1 + pressure * 0.24) *
       s.prices;
-    const symptomatic = ill(h.caseDay, v);
+    let sick = 0,
+      incubating = 0,
+      infectious = 0,
+      unwell = 0,
+      protectedCount = 0;
+    for (const member of h.members) {
+      if (member.caseDay) {
+        sick++;
+        incubating += Number(member.caseDay <= v.incubation);
+        infectious += Number(contagious(member.caseDay, v));
+        unwell += Number(ill(member.caseDay, v));
+      }
+      protectedCount += Number(member.immunity > 0 && v.protection > 0);
+    }
+    h.sick = sick;
+    const representative =
+      h.members.find((a) => ill(a.caseDay, v)) ||
+      h.members.find((a) => a.caseDay) ||
+      h.members[0];
+    h.caseDay = representative.caseDay;
+    h.immunity = representative.immunity;
+    const symptomatic = unwell > 0;
     const impact = symptomatic
       ? Math.min(1, severity * (1 + 0.2 * hospitalPressure))
       : 0;
@@ -428,7 +471,7 @@ export function step(s, startWave = false) {
         h.belong);
     const safety = clamp(
       1 -
-        (last.crime || 0) * 0.005 -
+        (100 - (b.safety ?? 85)) * 0.006 -
         (b.poor || 0) / 160 +
         (a.school + a.park) * 0.014,
     );
@@ -470,11 +513,11 @@ export function step(s, startWave = false) {
       g.belong += h.belong * h.size;
       g.families++;
       g.pop += h.size;
-      g.sick += h.sick;
-      g.incubating += Number(h.sick && h.caseDay <= v.incubation);
-      g.infectious += Number(contagious(h.caseDay, v));
-      g.ill += Number(symptomatic);
-      g.protected += Number(h.immunity > 0 && v.protection > 0);
+      g.sick += sick;
+      g.incubating += incubating;
+      g.infectious += infectious;
+      g.ill += unwell;
+      g.protected += protectedCount;
       g.income += net;
       g.rent += rent;
       g.happy += h.happy * h.size;
@@ -500,11 +543,16 @@ export function step(s, startWave = false) {
           )) *
         (["poor", "jobless"].includes(key) ? 100 : 1);
   }
+  const civic = civicDay(s, areas, local, prev, school, r);
   const expenses =
     aid / 30 +
     p.social * 88 +
     city.pop * p.publicCost +
-    p.police * 120 +
+    civic.policeCost +
+    civic.damage * 0.25 +
+    p.grants * 42 +
+    c.centre * 400 +
+    c.station * 550 +
     p.buses * p.busCost +
     p.taxis * 6 +
     p.school * 8 * c.school +
@@ -536,17 +584,10 @@ export function step(s, startWave = false) {
     1.8,
   );
   const inequality = groups[2].income / Math.max(1, groups[0].income);
-  const crime = clamp(
-    city.poor * 0.34 +
-      city.jobless * 0.47 +
-      (100 - city.happy) * 0.18 -
-      school +
-      (100 - p.police) * 0.08,
-    0,
-    100,
-  );
+  const crime = 100 - civic.safety;
   s.metrics = {
     ...city,
+    ...civic,
     ...report,
     air,
     traffic: traffic * 100,
@@ -569,6 +610,7 @@ export function step(s, startWave = false) {
     leaving,
     prices: s.prices * 100,
   };
+  schedule(s, s.metrics);
   s.local = areas;
   s.groups = groups;
   s.history.push({ ...s.metrics, day: s.day });
@@ -588,6 +630,13 @@ export function step(s, startWave = false) {
   if (s.day % 3 === 0) log(s, arrive + " Haushalte zugezogen", "users", "blue");
   if (s.day % 5 === 0)
     log(s, Math.round(city.jobless) + " % Arbeitslosigkeit", "chart", "orange");
+  if (s.day % 4 === 0)
+    log(
+      s,
+      civic.incidents + " Vorfälle · " + civic.solved + " aufgeklärt",
+      "shield",
+      "blue",
+    );
   if (s.day % 7 === 0)
     log(s, city.sick + " aktive Infektionen", "health", "red");
   if (s.day % 2 === 0)

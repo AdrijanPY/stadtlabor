@@ -10,7 +10,10 @@ try {
     hasTouch: true,
   });
   const errors = [];
-  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("pageerror", (err) => {
+    errors.push(err.message);
+    console.error(err);
+  });
   page.on("response", (r) => {
     if (r.status() >= 400) errors.push(r.url());
   });
@@ -27,11 +30,20 @@ try {
       });
   };
   await page.goto(process.env.URL || "http://localhost:3000");
-  await page.locator("#world canvas").waitFor();
+  await page.locator("#world canvas[data-engine]").waitFor();
   await act("toggle");
   await page.waitForTimeout(600);
   await snap("stadtlabor-desktop");
   assert.equal(await page.innerText("#h-sick"), "0");
+  await nav("society");
+  await act("security");
+  assert.match(await page.innerText("aside"), /Polizeibericht/);
+  await page.locator("[data-param=patrols]").fill("19");
+  await snap("polizei");
+  await nav("society");
+  await act("community");
+  assert.match(await page.innerText("aside"), /Weltanschauungen/);
+  await snap("gemeinden");
   await nav("society");
   await act("randomFamily");
   assert.match(await page.innerText("aside"), /Rücklagen/);
@@ -62,7 +74,31 @@ try {
   await act("activate:1");
   assert.equal(await page.innerText("#h-sick"), "0");
   await act("outbreak");
-  assert(Number((await page.innerText("#h-sick")).replaceAll(".", "")) > 300);
+  assert.equal(await page.innerText("#h-sick"), "20");
+  await act("close");
+  await page.waitForTimeout(500);
+  await snap("personenkarte");
+  const pt = await page.evaluate(() => {
+    const c = document.getElementById("residentMap"),
+      d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    for (let y = 290; y < 630; y++)
+      for (let x = 380; x < 1100; x++) {
+        const k = (y * c.width + x) * 4;
+        if (d[k] > 220 && d[k + 1] < 65 && d[k + 3] > 235) return [x, y];
+      }
+  });
+  assert(pt);
+  await page.mouse.click(...pt);
+  assert.match(await page.innerText("aside"), /Kontakte gestern/);
+  await act("close");
+  await act("clearLayer");
+  await nav("health");
+  await act("trace");
+  assert.match(await page.innerText("aside"), /Start · #/);
+  await act("close");
+  await nav("health");
+  await act("viruses");
+  console.log("Kontaktkarte OK");
   await act("disable");
   await act("edit:1");
   await act("tab:1");
@@ -112,7 +148,7 @@ try {
   console.log("Desktop OK");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await page.locator("#world canvas").waitFor();
+  await page.locator("#world canvas[data-engine]").waitFor();
   await page.locator("[data-do=toggle]").tap();
   await snap("stadtlabor-mobile");
   await page.locator("nav [data-do=health]").tap();

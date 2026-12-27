@@ -158,9 +158,9 @@ test("Teilweiser Schutz senkt die Chance, vollständiger Schutz läuft aus", () 
   const v = { ...newProfile(), protection: 50 };
   const h = { sick: 0, caseDay: 0, immunity: 3 };
   progress(h, v, 1, () => 0.6, { ...daily });
-  assert.equal(h.sick, 0);
+  assert.equal(h.caseDay, 0);
   progress(h, v, 1, () => 0.4, { ...daily });
-  assert.equal(h.sick, 1);
+  assert.equal(h.caseDay, 1);
 });
 test("Keine Weitergabe ohne ansteckende Phase, Sterblichkeit wird pro Fall einmal gezählt", () => {
   const v = {
@@ -179,16 +179,16 @@ test("Keine Weitergabe ohne ansteckende Phase, Sterblichkeit wird pro Fall einma
   s.enabled = true;
   const before = s.metrics.pop;
   wave(s);
-  assert.equal(s.metrics.ill, before);
+  assert.equal(s.metrics.ill, v.wave);
   assert.equal(s.metrics.infectious, 0);
   step(s);
   assert.equal(s.metrics.deaths, 0);
   step(s);
-  assert.equal(s.metrics.deaths, before);
-  assert.equal(s.metrics.pop, 0);
+  assert.equal(s.metrics.deaths, v.wave);
+  assert.equal(s.metrics.pop, before - v.wave);
   step(s);
   assert.equal(s.metrics.deaths, 0);
-  assert.equal(s.metrics.totalDeaths, before);
+  assert.equal(s.metrics.totalDeaths, v.wave);
 });
 test("Schwere und Beschwerden ändern die Belastung unabhängig vom Ansteckungswert", () => {
   const mild = preset("mild", "Profil A"),
@@ -199,4 +199,92 @@ test("Schwere und Beschwerden ändern die Belastung unabhängig vom Ansteckungsw
   assert(burden({ ...mild, fever: 3 }) > burden(mild));
   assert.equal(upgradeProfile({ name: "Alt", intensity: 80 }).infectivity, 40);
   assert(!validProfile({ ...mild, duration: 1.5 }));
+});
+test("Genau eine Startperson, keine Ansteckung ohne Begegnung", () => {
+  const s = create(8, {
+    initial: 1000,
+    householdContacts: 0,
+    dayContacts: 0,
+    inflow: 0,
+    relocation: 0,
+  });
+  s.enabled = true;
+  wave(s);
+  assert.equal(s.metrics.sick, 1);
+  assert.equal(s.metrics.seeds, 1);
+  for (let i = 0; i < 14; i++) {
+    step(s);
+    assert.equal(s.metrics.contacts, 0);
+    assert.equal(s.metrics.transmissions, 0);
+  }
+  assert.equal(s.metrics.sick, 0);
+  assert.equal(s.chain.length, 1);
+});
+test("Infektionsprotokoll verweist auf konkrete ansteckende Personen am selben Ort", () => {
+  const s = create(92, { initial: 600, inflow: 0, relocation: 0 }, [
+    { ...newProfile(), wave: 80 },
+  ]);
+  s.enabled = true;
+  wave(s);
+  let cases = 0;
+  for (let i = 0; i < 10; i++) {
+    const old = new Map(
+      s.people.flatMap((h) => h.members.map((a) => [a.id, { ...a }])),
+    );
+    step(s);
+    assert.equal(s.metrics.newCases, s.metrics.transmissions);
+    for (const e of s.chain.filter((e) => e.day === s.day)) {
+      const source = old.get(e.source),
+        target = old.get(e.id),
+        key = ["", "home", "work", "work", "ride", "shop", "out", "gather"][
+          e.where
+        ];
+      assert(source && target && source.id !== target.id);
+      assert(contagious(source.caseDay, s.profiles[s.active]));
+      assert.equal(source[key], e.block);
+      assert.equal(target[key], e.block);
+      if (e.where === 1)
+        assert.equal(Math.floor(e.source / 10), Math.floor(e.id / 10));
+      cases++;
+    }
+  }
+  assert(cases > 0);
+});
+test("Erkrankte arbeiten, kaufen ein oder bleiben zu Hause. Beide Regler wirken getrennt.", () => {
+  const s = create(333, { initial: 800, inflow: 0, relocation: 0 }, [
+    { ...newProfile(), incubation: 0, wave: 500 },
+  ]);
+  s.enabled = true;
+  wave(s);
+  assert(
+    s.metrics.sickWorkCount > 0 &&
+      s.metrics.sickShopCount > 0 &&
+      s.metrics.stayHome > 0,
+  );
+  s.policy.sickWork = 0;
+  step(s);
+  assert.equal(s.metrics.sickWorkCount, 0);
+  assert(s.metrics.sickShopCount > 0);
+  s.policy.sickShop = 0;
+  step(s);
+  assert.equal(s.metrics.sickShopCount, 0);
+});
+test("Anzeigen, offene und gelöste Fälle stimmen überein. Religion beeinflusst keine Kriminalitätsregel.", () => {
+  const s = create(41, { initial: 5000, warmup: 1 });
+  const b = structuredClone(s);
+  for (let i = 0; i < 7; i++) b.policy["belief" + i] = 0;
+  let open = s.metrics.openCases;
+  for (let day = 0; day < 10; day++) {
+    step(s);
+    step(b);
+    const m = s.metrics;
+    assert.equal(m.openCases, open + m.reported - m.solved);
+    open = m.openCases;
+    assert.equal(
+      s.beliefs.reduce((a, b) => a + b, 0),
+      m.pop,
+    );
+    assert.equal(b.beliefs[0], b.metrics.pop);
+    assert.equal(m.incidents, b.metrics.incidents);
+  }
 });

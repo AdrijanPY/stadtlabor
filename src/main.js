@@ -1,3 +1,19 @@
+import { ShieldCheck, Landmark as Hall, Handshake, Network } from "lucide";
+import {
+  locations,
+  residents,
+  personFields,
+  schedule,
+  currentBlock,
+  contactDefaults,
+} from "./contacts.js";
+import {
+  beliefs,
+  offences,
+  civicDefaults,
+  communityRules,
+} from "./community.js";
+import { defaultValues } from "./rules.js";
 import {
   endDay,
   contagious,
@@ -73,6 +89,11 @@ import { create, step, settings, districts, log, zones, classes } from "./sim";
 import { city } from "./city";
 const $ = (s) => document.querySelector(s);
 const icons = {
+  shield: ShieldCheck,
+  station: ShieldCheck,
+  centre: Hall,
+  community: Handshake,
+  network: Network,
   users: Users,
   wallet: Wallet,
   happy: Smile,
@@ -181,6 +202,11 @@ const tabs = {
   scenarios: ["clock", "Zeit & Ereignisse"],
 };
 const more = {
+  security: ["shield", "Polizei & Kriminalität"],
+  community: ["community", "Glaube & Gemeinschaft"],
+  contacts: ["network", "Kontakte & Alltag"],
+  trace: ["network", "Infektionswege"],
+  resident: ["users", "Person"],
   ...tabs,
   viruses: ["virus", "Virusprofile"],
   editor: ["sliders", "Virus bearbeiten"],
@@ -193,6 +219,25 @@ const more = {
   block: ["tower", "Grundstück"],
 };
 const fields = {
+  contacts: ["Begegnungen", int],
+  seeds: ["Startfälle heute", int],
+  transmissions: ["Übertragungen", int],
+  sickWorkCount: ["Krank bei Arbeit / Schule", int],
+  sickShopCount: ["Krank im Laden", int],
+  stayHome: ["Krank zu Hause", int],
+  incidents: ["Vorfälle heute", int],
+  reported: ["Anzeigen heute", int],
+  solved: ["Aufgeklärt heute", int],
+  openCases: ["Offene Fälle", int],
+  safety: ["Sicherheit", pct],
+  damage: ["Schäden heute", euro],
+  policeCost: ["Sicherheitskosten", euro],
+  volunteers: ["Ehrenamtliche", int],
+  gathering: ["Bei Treffen", int],
+  aidHours: ["Hilfsstunden", int],
+  stations: ["Polizeiwachen", int],
+  centres: ["Gemeindezentren", int],
+  trust: ["Vertrauen", pct],
   belong: ["Soziale Teilhabe", pct],
   pop: ["Einwohner", int],
   cash: ["Stadtkasse", euro],
@@ -232,6 +277,11 @@ const fields = {
   leaving: ["Wegzüge", int],
 };
 const categories = {
+  security:
+    "incidents reported solved openCases safety trust damage policeCost stations",
+  community: "gathering volunteers aidHours centres belong trust",
+  contacts:
+    "contacts transmissions sickWorkCount sickShopCount stayHome newCases",
   society: "income rent jobless poor belong inequality crime arrive leaving",
   economy: "cash balance revenue expenses consumption prices jobs homes",
   health:
@@ -240,6 +290,12 @@ const categories = {
   nature: "air traffic happy",
 };
 const details = {
+  security:
+    "Streifen, Beleuchtung und Jugendprogramme beugen Vorfällen vor. Ermittlungsteams bearbeiten Anzeigen und ältere Fälle. Die Stadt trägt ein Viertel der Schäden.",
+  community:
+    "Gemeindezentren ermöglichen Treffen, Ehrenamt und Austausch. Die Gewichte unten legen die Verteilung der Weltanschauungen relativ zueinander fest. Bei lauter Nullen sind alle konfessionsfrei. Alle Gruppen folgen denselben Regeln.",
+  contacts:
+    "Kontakte finden in Haushalten und an gemeinsamen Tagesorten statt. Wer Beschwerden hat, kann weiter arbeiten und einkaufen. Stärkere Beschwerden reduzieren diese Wahrscheinlichkeit. Arbeit und Einkauf können sich überschneiden.",
   society:
     "¹ Anteil der Menschen, deren Haushalt laufende Kosten nicht deckt. Teilhabe verbessert Jobchancen. Bildung fördert den Aufstieg in höhere Lohngruppen. Zuschüsse entlasten Haushalte mit geringem Einkommen.",
   economy:
@@ -258,6 +314,8 @@ const headline = [
   ["sick", "virus", "red", "health"],
 ];
 const layerNames = {
+  patients: "Infizierte Personen",
+  safety: "Sicherheit",
   normal: "Stadtansicht",
   income: "Einkommen",
   happy: "Zufriedenheit",
@@ -284,13 +342,17 @@ let draft,
 const side = $("aside");
 let map;
 try {
-  map = city($("#world"), (b) => {
-    if (b) {
-      selected = b;
-      area = b.d;
-      show("block");
-    } else show("");
-  });
+  map = city(
+    $("#world"),
+    (b) => {
+      if (b) {
+        selected = b;
+        area = b.d;
+        show("block");
+      } else show("");
+    },
+    openResident,
+  );
   map.rebuild(s);
 } catch (err) {
   console.error(err);
@@ -338,6 +400,10 @@ function clock() {
   tickClock();
 }
 function tickClock() {
+  if (view === "resident" && Math.floor(s.hour) !== lastPersonHour) {
+    lastPersonHour = Math.floor(s.hour);
+    live();
+  }
   $("#date").textContent = date(s.day);
   $("#hour").textContent = time(s.hour) + " Uhr";
   const sky = s.hour >= 6 && s.hour < 20 ? "sun" : "moon";
@@ -400,6 +466,7 @@ function positions() {
   });
 }
 function refresh() {
+  mapLegend();
   headline.forEach(
     ([key]) => ($("#h-" + key).textContent = fields[key][1](s.metrics[key])),
   );
@@ -407,7 +474,7 @@ function refresh() {
     const v = s.local[i];
     el.textContent =
       districts[i] +
-      (layer === "normal"
+      (layer === "normal" || layer === "patients"
         ? ""
         : " · " +
           (layer === "sick"
@@ -444,11 +511,129 @@ function graph() {
     .join(" ");
   return `<div class="graph"><b>${fields[metric][1](v.at(-1))}</b><small>Letzte ${v.length} Tage</small><svg viewBox="0 0 300 105"><defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#53e8bb" stop-opacity=".36"/><stop offset="1" stop-color="#53e8bb" stop-opacity=".01"/></linearGradient></defs><polygon points="0,105 ${pts} 300,105" fill="url(#fill)"/><polyline points="${pts}" stroke="#55eaba" stroke-width="2" stroke-linejoin="round" fill="none"/></svg><small>Min. ${fields[metric][1](lo)} · Max. ${fields[metric][1](hi)}</small></div>`;
 }
+let personId = 0,
+  cycle = 0,
+  lastPersonHour = -1;
+function resident(id) {
+  const family = s.people.find((h) => h.id === Math.floor(id / 10));
+  return family?.members.find((a) => a.id === id);
+}
+function openResident(id) {
+  personId = id;
+  show("resident");
+}
+function personInfo() {
+  const a = resident(personId);
+  if (!a) return "<p>Diese Person lebt nicht mehr in der Stadt.</p>";
+  const v = s.profiles[s.active];
+  const where = (i) => districts[s.blocks[i].d] + " · Block " + (i + 1);
+  const rows = [
+    ["Religion / Weltanschauung", beliefs[a.belief]],
+    [
+      "Gesundheit",
+      ill(a.caseDay, v)
+        ? "Erkrankt"
+        : a.caseDay
+          ? "Infiziert"
+          : a.immunity
+            ? "Geschützt"
+            : "Gesund",
+    ],
+    ["Ansteckend", contagious(a.caseDay, v) ? "Ja" : "Nein"],
+    ["Kontakte gestern", a.met],
+    ["Wohnort", where(a.home)],
+    ["Jetzt", where(currentBlock(a, s.hour))],
+    [
+      "08–16 Uhr",
+      a.work >= 0
+        ? (a.school ? "Schule" : "Arbeit") + " · " + where(a.work)
+        : "Zuhause",
+    ],
+    ["16–18 Uhr", a.shop >= 0 ? "Einkauf · " + where(a.shop) : "Zuhause"],
+    [
+      "18–20 Uhr",
+      a.gather >= 0
+        ? "Treffen · " + where(a.gather)
+        : a.out >= 0
+          ? "Park · " + where(a.out)
+          : "Zuhause",
+    ],
+  ];
+  if (a.caseDay)
+    rows.splice(
+      2,
+      0,
+      ["Verlauf", "Tag " + a.caseDay],
+      ["Ansteckung", locations[a.where] + (a.source ? " · #" + a.source : "")],
+    );
+  if (ill(a.caseDay, v))
+    rows.push(["Symptome", symptomList(v).join(", ") || "Keine"]);
+  return (
+    "<h3>Person #" +
+    a.id +
+    "</h3>" +
+    rows
+      .map(
+        ([k, val]) =>
+          '<div class="row">' + k + "<span>" + val + "</span></div>",
+      )
+      .join("") +
+    (a.source
+      ? action("person:" + a.source, "users", "Kontakt #" + a.source)
+      : "") +
+    action("locate:" + a.id, "pin", "Auf der Karte zeigen")
+  );
+}
+function caseList() {
+  return (
+    data("contacts seeds transmissions sickWorkCount sickShopCount stayHome") +
+    "<h3>Letzte Infektionen</h3>" +
+    (s.chain.length
+      ? s.chain
+          .slice(0, 40)
+          .map(
+            (e) =>
+              `<button class="row caseRow" data-do="person:${e.id}"><strong>${e.source ? "#" + e.source + " → " : "Start · "}#${e.id}</strong><small>${date(e.day)} · ${locations[e.where]} · Block ${e.block + 1}</small></button>`,
+          )
+          .join("")
+      : "<p>Bisher keine Fälle. Alle Viren sind beim Stadtstart ausgeschaltet.</p>")
+  );
+}
+function selectLayer(next) {
+  layer = next;
+  map?.overlay(layer);
+  $("#layerName").textContent =
+    layer === "normal" ? "Ebenen" : layerNames[layer];
+  $("#labels").hidden = !labels || layer === "patients";
+  refresh();
+}
+function locate(a) {
+  if (!a) return toast("Keine infizierte Person in der Stadt");
+  selectLayer("patients");
+  show("");
+  map?.focus(s.blocks[currentBlock(a, s.hour)]);
+}
+function mapLegend() {
+  const legend = $("#patientLegend");
+  legend.hidden = layer !== "patients";
+  if (!legend.hidden)
+    legend.innerHTML =
+      '<span class="patientDot"></span>' +
+      int(s.metrics.sick) +
+      ' infiziert <span class="contactDot"></span>' +
+      int(s.metrics.infectious) +
+      " ansteckend" +
+      btn("findCase", "pin", "Infizierte Person finden") +
+      btn("clearLayer", "x", "Ebene schließen");
+}
+
 function live() {
   const box = $("#live");
   if (!box) return;
   let html = "";
-  if (view === "family") {
+  if (view === "resident") html = personInfo();
+  else if (view === "trace") html = caseList();
+  else if (view === "family") {
     const h = household;
     if (!h || !s.people.includes(h)) {
       box.innerHTML = "<p>Der Haushalt ist fortgezogen.</p>";
@@ -474,25 +659,7 @@ function live() {
       ["Rücklagen", euro(h.savings)],
       ["Zufriedenheit", pct(h.happy)],
       ["Teilhabe", pct(h.belong)],
-      ["Infiziert", h.sick ? "Tag " + h.caseDay : "Nein"],
-      [
-        "Ansteckend",
-        contagious(h.caseDay, s.profiles[s.active]) ? "Ja" : "Nein",
-      ],
-      [
-        "Immunschutz",
-        h.immunity
-          ? h.immunity + " Tage · " + s.profiles[s.active].protection + " %"
-          : "Keiner",
-      ],
-      ...(ill(h.caseDay, s.profiles[s.active])
-        ? [
-            [
-              "Symptome",
-              symptomList(s.profiles[s.active]).join(", ") || "Keine",
-            ],
-          ]
-        : []),
+      ["Infizierte Personen", h.sick],
     ];
     html =
       "<h3>Haushalt #" +
@@ -503,8 +670,53 @@ function live() {
           ([k, v]) => '<div class="row">' + k + "<span>" + v + "</span></div>",
         )
         .join("");
+    html +=
+      "<h3>Mitglieder</h3>" +
+      h.members
+        .map((a) =>
+          action(
+            "person:" + a.id,
+            "users",
+            "#" + a.id + " · " + (a.caseDay ? "Infiziert" : "Gesund"),
+          ),
+        )
+        .join("");
   } else if (categories[view]) {
     html = data(categories[view]);
+    if (view === "security")
+      html +=
+        "<h3>Polizeibericht</h3>" +
+        (s.blotter
+          .slice(0, 5)
+          .map(
+            (e) =>
+              '<div class="row">' +
+              offences[e.type] +
+              "<span>" +
+              districts[e.d] +
+              " · " +
+              date(e.day).slice(0, 7) +
+              " · " +
+              euro(e.cost) +
+              "</span></div>",
+          )
+          .join("") || "<p>Keine Vorfälle.</p>");
+    if (view === "community")
+      html +=
+        "<h3>Weltanschauungen</h3>" +
+        beliefs
+          .map(
+            (name, i) =>
+              '<div class="row">' +
+              name +
+              "<span>" +
+              int(s.beliefs[i]) +
+              " · " +
+              pct((s.beliefs[i] * 100) / (s.metrics.pop || 1)) +
+              "</span></div>",
+          )
+          .join("");
+
     if (view === "society")
       html +=
         '<h3>Einkommensgruppen</h3><div class="groups"><small>Gruppe</small><small>Personen</small><small>Ø Netto</small>' +
@@ -539,7 +751,10 @@ function live() {
         )
         .join("");
   else if (["district", "block"].includes(view))
-    html = data("pop happy income rent sick jobless", s.local[area]);
+    html = data(
+      "pop happy income rent sick jobless incidents safety openCases trust",
+      s.local[area],
+    );
   box.innerHTML = html;
 }
 function sliders(rows = settings[view], target = s.policy) {
@@ -600,13 +815,13 @@ function editorBody() {
   } else {
     section =
       sliders(impacts, draft) +
-      "<p>Die Startquote gilt beim Auslösen einer Welle. Die anderen Werte sind Höchstwerte für schwere Verläufe. Alle Angaben sind fiktive Spielwerte.</p>";
+      "<p>Beim Start werden genau so viele verfügbare Personen ausgewählt. Folgefälle benötigen einen direkten Kontakt. Die anderen Werte sind Höchstwerte für schwere Verläufe. Alle Angaben sind fiktive Spielwerte.</p>";
   }
   return tabBar + section;
 }
 function profileCard(v, i) {
   const active = s.enabled && s.active === i;
-  return `<div class="profile"><b>${v.name}</b><small class="${active ? "mint" : ""}">${active ? "Aktiv" : "Deaktiviert"}</small><p>Ansteckung ${v.infectivity} % · Schwere ${v.severity} %<br>${v.incubation} Tage Inkubation · ${v.duration} Tage krank</p><div>${active ? action("outbreak", "virus", "Welle starten", "enabled") : action("activate:" + i, "play", "Aktivieren")}${action("edit:" + i, "sliders", "Bearbeiten")}</div>${active ? action("disable", "pause", "Deaktivieren") : ""}</div>`;
+  return `<div class="profile"><b>${v.name}</b><small class="${active ? "mint" : ""}">${active ? "Aktiv" : "Deaktiviert"}</small><p>Startpersonen · ${v.wave}<br>Ansteckung ${v.infectivity} % · Schwere ${v.severity} %<br>${v.incubation} Tage Inkubation · ${v.duration} Tage krank</p><div>${active ? action("outbreak", "virus", "Welle starten", "enabled") : action("activate:" + i, "play", "Aktivieren")}${action("edit:" + i, "sliders", "Bearbeiten")}</div>${active ? action("disable", "pause", "Deaktivieren") : ""}</div>`;
 }
 
 function show(key) {
@@ -623,7 +838,11 @@ function show(key) {
   const [ic, title] = menus[key] || more[key];
   let body = '<div id="live"></div>',
     name = title;
-  if (key === "viruses") {
+  if (key === "trace")
+    body =
+      action("showPatients", "pin", "Infizierte auf der Karte", "enabled") +
+      body;
+  else if (key === "viruses") {
     body =
       "<p>" +
       (s.enabled
@@ -632,6 +851,8 @@ function show(key) {
       "</p>" +
       action("newVirus", "plus", "Neues Virus erstellen", "enabled") +
       s.profiles.map(profileCard).join("") +
+      action("showPatients", "pin", "Infizierte auf der Karte") +
+      action("trace", "network", "Infektionswege") +
       action("health", "health", "Gesundheitsstatistik");
   } else if (key === "editor") {
     name = editing < 0 ? "Neues Virus" : "Virus bearbeiten";
@@ -658,6 +879,14 @@ function show(key) {
       action("sample", "users", "Anderen Haushalt ansehen") +
       action("district", "pin", "Zur Viertelstatistik");
   } else if (categories[key]) {
+    if (key === "society")
+      body =
+        action("security", ...more.security) +
+        action("community", ...more.community) +
+        body;
+    if (key === "security")
+      body = action("safetyMap", "layers", "Sicherheitskarte") + body;
+    if (key === "contacts") body = action("trace", ...more.trace) + body;
     if (key === "health")
       body =
         action(
@@ -666,7 +895,11 @@ function show(key) {
           "Virusprofile · " +
             (s.enabled ? s.profiles[s.active].name : "Alle aus"),
           "enabled",
-        ) + body;
+        ) +
+        action("showPatients", "pin", "Infizierte auf der Karte") +
+        action("trace", "network", "Infektionswege") +
+        action("contacts", "users", "Kontakte & Alltag") +
+        body;
     body +=
       (key === "society"
         ? action("randomFamily", "users", "Haushalt kennenlernen")
@@ -688,6 +921,10 @@ function show(key) {
       body +
       action("csv", "download", "Zeitreihen als CSV");
   } else if (key === "overview") {
+    body =
+      action("security", ...more.security) +
+      action("community", ...more.community) +
+      body;
     body +=
       "<p>Wähle einen Block auf der Karte aus, um seine Nutzung zu ändern. Ziehen verschiebt die Karte. Mit Mausrad oder zwei Fingern zoomst du.</p>" +
       action("sandbox", "sliders", "Sandbox öffnen");
@@ -730,9 +967,12 @@ function show(key) {
           ),
         )
         .join("") +
-      (layer === "normal"
-        ? ""
-        : `<div class="legend ${layer === "sick" ? "reverse" : ""}"></div><p>Links niedrige, rechts hohe Werte. Die Farben zeigen Mittelwerte pro Viertel.</p>`) +
+      (layer === "patients"
+        ? "<p>Rot markiert Infizierte. Ein gelber Ring zeigt die ansteckende Phase. Tippe eine Figur an, um ihren Tagesplan zu sehen.</p>" +
+          action("findCase", "pin", "Infizierte Person finden")
+        : layer === "normal"
+          ? ""
+          : `<div class="legend ${layer === "sick" ? "reverse" : ""}"></div><p>Links niedrige, rechts hohe Werte. Die Farben zeigen Mittelwerte pro Viertel.</p>`) +
       action(
         "labels",
         "pin",
@@ -741,6 +981,9 @@ function show(key) {
   } else if (key === "sandbox") {
     body =
       action("viruses", "virus", "Eigene Viren & Profile", "enabled") +
+      action("contacts", ...more.contacts) +
+      action("security", ...more.security) +
+      action("community", ...more.community) +
       action("start", "play", "Startbedingungen") +
       action("scenarios", "clock", "Zeit & Ereignisse") +
       "<h3>Eingriffe</h3>" +
@@ -763,6 +1006,7 @@ function show(key) {
         .join("") +
       "<h3>Grundregeln</h3>" +
       Object.keys(categories)
+        .filter((id) => menus[id])
         .map((id) => action(id, ...menus[id]))
         .join("") +
       action("save", "save", "Spielstand & Regelsätze") +
@@ -828,6 +1072,11 @@ function download(name, text) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2500);
 }
+function serialize(state) {
+  return JSON.stringify(state, (key, value) =>
+    key === "members" ? value.map((a) => personFields.map((k) => a[k])) : value,
+  );
+}
 function validRules({ policy, profiles, active }) {
   return (
     Array.isArray(profiles) &&
@@ -863,6 +1112,31 @@ function load(next) {
     ])
       Object.assign(row, stages, daily);
   }
+  if (next.version === undefined) {
+    next.version = 2;
+    next.policy = {
+      ...defaultValues(Object.values(communityRules).flat()),
+      ...next.policy,
+    };
+    for (const v of next.profiles) v.wave = 1;
+    next.blotter = [];
+    next.chain = [];
+    for (const h of next.people) h.members = residents(h);
+    for (const row of [
+      ...next.groups,
+      ...next.local,
+      next.metrics,
+      ...next.history,
+    ])
+      Object.assign(row, civicDefaults, contactDefaults);
+    schedule(next, next.metrics);
+  }
+  for (const h of next.people)
+    h.members = h.members.map((a) =>
+      Array.isArray(a)
+        ? Object.fromEntries(personFields.map((k, i) => [k, a[i]]))
+        : a,
+    );
   function validate(obj, pattern) {
     if (typeof pattern === "number")
       return Number.isFinite(obj) && Math.abs(obj) < 1e15;
@@ -870,7 +1144,8 @@ function load(next) {
     if (!obj || typeof obj !== "object") return false;
     if (Array.isArray(pattern))
       return (
-        Array.isArray(obj) && obj.every((item) => validate(item, pattern[0]))
+        Array.isArray(obj) &&
+        (!pattern.length || obj.every((item) => validate(item, pattern[0])))
       );
     return Object.keys(pattern).every((key) =>
       validate(obj[key], pattern[key]),
@@ -884,6 +1159,35 @@ function load(next) {
     next.blocks.length !== sample.blocks.length ||
     next.history.length < 1 ||
     next.people.length > 60000 ||
+    next.version !== 2 ||
+    next.beliefs.length !== beliefs.length ||
+    next.people.some(
+      (h) =>
+        h.members.length !== h.size ||
+        h.members.some(
+          (a) =>
+            !beliefs[a.belief] ||
+            !locations[a.where] ||
+            !next.blocks[a.home] ||
+            [a.work, a.ride, a.gather, a.shop, a.out].some(
+              (i) => i !== -1 && !next.blocks[i],
+            ),
+        ),
+    ) ||
+    next.chain.some(
+      (e) =>
+        !["id", "day", "source", "where", "block"].every((k) =>
+          Number.isInteger(e[k]),
+        ) ||
+        !locations[e.where] ||
+        !next.blocks[e.block],
+    ) ||
+    next.blotter.some(
+      (e) =>
+        !["day", "cost", "type", "d"].every((k) => Number.isInteger(e[k])) ||
+        !offences[e.type] ||
+        !districts[e.d],
+    ) ||
     next.blocks.some(
       (b, i) =>
         !Object.hasOwn(zones, b.type) ||
@@ -1066,7 +1370,7 @@ document.addEventListener("click", (e) => {
       break;
     case "labels":
       labels = !labels;
-      $("#labels").hidden = !labels;
+      $("#labels").hidden = !labels || layer === "patients";
       show(view);
       break;
     case "movement":
@@ -1077,13 +1381,37 @@ document.addEventListener("click", (e) => {
       settings[view].forEach(([k, , , , , v]) => (s.policy[k] = v));
       show(view);
       break;
+    case "clearLayer":
+      selectLayer("normal");
+      break;
+    case "findCase": {
+      const list = s.people.flatMap((h) => h.members.filter((a) => a.caseDay));
+      locate(list[cycle++ % list.length]);
+      break;
+    }
+    case "showPatients":
+      selectLayer("patients");
+      show("");
+      if (s.metrics.sick)
+        locate(s.people.find((h) => h.sick)?.members.find((a) => a.caseDay));
+      break;
+    case "safetyMap":
+      selectLayer("safety");
+      show("");
+      break;
+    case "person":
+      openResident(+arg);
+      break;
+    case "locate":
+      locate(resident(+arg));
+      break;
     case "layer":
-      layer = arg;
-      map?.overlay(arg);
-      $("#layerName").textContent =
-        arg === "normal" ? "Ebenen" : layerNames[arg];
-      show(view);
-      refresh();
+      selectLayer(arg);
+      if (arg === "patients") {
+        show("");
+        if (s.metrics.sick)
+          locate(s.people.find((h) => h.sick)?.members.find((a) => a.caseDay));
+      } else show(view);
       break;
     case "build":
       selected.type = arg;
@@ -1103,7 +1431,21 @@ document.addEventListener("click", (e) => {
       wave(s);
       if (layer !== "normal") map?.overlay(layer);
       refresh();
-      toast(s.profiles[s.active].name + " · ein Tag simuliert");
+      selectLayer("patients");
+      const startPlaces = s.chain
+        .filter((e) => e.day === s.day && !e.source)
+        .map((e) => resident(e.id))
+        .filter(Boolean)
+        .map((a) => s.blocks[currentBlock(a, s.hour)]);
+      const distance = (b) => Math.hypot(b.x, b.z);
+      if (startPlaces.length)
+        map?.focus(startPlaces.sort((a, b) => distance(a) - distance(b))[0]);
+      toast(
+        s.metrics.seeds +
+          " Startfälle · " +
+          s.metrics.transmissions +
+          " Übertragungen",
+      );
       break;
     case "crisis":
       s.crisis = s.policy.crisisDays;
@@ -1140,7 +1482,7 @@ document.addEventListener("click", (e) => {
       break;
     case "store":
       try {
-        localStorage.setItem(storage, JSON.stringify(s));
+        localStorage.setItem(storage, serialize(s));
         show("save");
         toast("Spielstand gespeichert");
       } catch {
@@ -1155,7 +1497,7 @@ document.addEventListener("click", (e) => {
       }
       break;
     case "export":
-      download("stadtlabor-" + s.day + ".json", JSON.stringify(s));
+      download("stadtlabor-" + s.day + ".json", serialize(s));
       break;
     case "import":
       $("#file").click();
@@ -1214,7 +1556,13 @@ document.addEventListener("change", async (e) => {
       const f = e.target.files[0];
       if (f.size > 1e6) throw Error();
       const rules = JSON.parse(await f.text());
-      const { policy, active } = rules;
+      const { active } = rules;
+      const policy = {
+        ...defaultValues(Object.values(communityRules).flat()),
+        ...rules.policy,
+      };
+      if (rules.policy.dayContacts === undefined)
+        for (const v of rules.profiles) v.wave = 1;
       const profiles = rules.profiles.map(upgradeProfile);
       if (!validRules({ policy, profiles, active })) throw Error();
       Object.assign(s, { policy, profiles, active, enabled: false });
