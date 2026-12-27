@@ -986,3 +986,116 @@ input[type="text"] {
     font-size: 12px;
   }
 }
+.virusTitle {
+  margin: 0;
+  color: var(--sub);
+}
+.templates,
+.virusTabs,
+.editorActions,
+.symptom > div {
+  display: flex;
+  gap: 5px;
+}
+.templates {
+  margin: 8px 0 14px;
+}
+.templates button,
+.symptom button,
+.virusTabs button {
+  flex: 1;
+  min-height: 34px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.templates button,
+.symptom button {
+  background: #ffffff0b;
+  color: #dce4ee;
+}
+.templates button:hover {
+  color: var(--mint);
+}
+.virusTabs {
+  gap: 0;
+  border-radius: 10px;
+  background: #0a121e;
+  padding: 3px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.virusTabs button {
+  font-size: 11px;
+  min-height: 36px;
+}
+.symptom {
+  margin-top: 14px;
+}
+.symptom b {
+  font-size: 13px;
+  font-weight: 560;
+}
+.symptom > div {
+  margin-top: 6px;
+}
+.symptom .enabled {
+  background: #58e9b926;
+  color: var(--mint);
+}
+#timeline {
+  padding: 11px 12px 2px;
+  background: #ffffff08;
+  border-radius: 10px;
+  margin-top: 12px;
+}
+.track {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  font-size: 11px;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.track > div {
+  grid-column: 1/-1;
+  background: #3b4959;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.track i {
+  display: block;
+  height: 5px;
+  border-radius: 5px;
+}
+.editorActions {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+}
+.editorActions button {
+  margin: 0;
+  justify-content: center;
+}
+.editorActions .enabled {
+  color: #092b26;
+  background: var(--mint);
+}
+.row span {
+  max-width: 65%;
+  text-align: right;
+}
+@media (max-width: 380px) {
+  .virusTabs button {
+    font-size: 10px;
+  }
+  .templates button,
+  .symptom button {
+    font-size: 11px;
+  }
+  .amount input {
+    width: 60px;
+  }
+  #virusBody label {
+    font-size: 12px;
+  }
+}

@@ -1,3 +1,4 @@
+import { progress, contagious, ill, burden, stages, daily } from "./health.js";
 import { tuning, newProfile, defaultValues } from "./rules.js";
 export const districts = [
   "Westend",
@@ -126,6 +127,7 @@ function family(s, d) {
   ];
   const value = grade * (weights[0] + weights[1] + weights[2]);
   const k = value < weights[0] ? 0 : value < weights[0] + weights[1] ? 1 : 2;
+  const sick = 0;
   return {
     id: ++s.serial,
     d,
@@ -137,7 +139,10 @@ function family(s, d) {
     employed: r() > p.unemployed / 100,
     skill: r(),
     savings: Math.floor(((r() * p.reserves) / 100) * [4100, 14000, 47000][k]),
-    sick: r() < 0.012 ? 1 : 0,
+    sick,
+    caseDay: sick,
+    immunity: 0,
+    resolved: 0,
     happy: 78,
   };
 }
@@ -151,6 +156,7 @@ export function create(
     seed,
     profiles,
     active,
+    enabled: false,
     serial: 0,
     day: 0,
     hour: 8,
@@ -216,6 +222,7 @@ function group() {
   return {
     pop: 0,
     sick: 0,
+    ...stages,
     income: 0,
     happy: 0,
     workers: 0,
@@ -226,7 +233,7 @@ function group() {
     families: 0,
   };
 }
-export function step(s) {
+export function step(s, startWave = false) {
   const r = () => random(s),
     p = s.policy,
     { local, c, beds, homes } = capacities(s),
@@ -272,7 +279,18 @@ export function step(s) {
     1,
     100,
   );
-  const load = (last.sick * v.hospital) / 100 / (beds + 1);
+  const report = { ...daily, totalDeaths: last.totalDeaths || 0 };
+  const severity = burden(v);
+  const hospitalPressure = Math.min(
+    1,
+    Math.max(0, ((last.patients || 0) - beds) / (beds + 1)),
+  );
+  const spread =
+    ((((Number(s.enabled) * p.risk) / 100) * v.infectivity) / 100) *
+    (1 - p.prevention * 0.007) *
+    (1 - p.remote * 0.004) *
+    (1 + bus * 0.4 + (100 - air) * 0.003);
+  const waveChance = startWave && s.enabled ? v.wave / 100 : 0;
   const school = (c.school * p.school) / 500;
   const prev = s.local || districts.map(() => last);
   const city = group(),
@@ -293,6 +311,16 @@ export function step(s) {
       }
     }
   }
+  const chances = prev.map((b) => {
+    const share =
+      (0.35 * (last.infectious || 0)) / (1 + last.pop) +
+      (0.65 * (b.infectious || 0)) / (1 + b.pop);
+    return 1 - (1 - waveChance) * (1 - clamp(share * spread));
+  });
+  s.people = s.people.filter((h) => {
+    progress(h, v, chances[h.d], r, report);
+    return h.size > 0;
+  });
   // Fill available jobs after retirement, turnover and layoffs. Shuffle to avoid district-order bias.
   const employees = [],
     seekers = [];
@@ -337,20 +365,10 @@ export function step(s) {
         100) *
       (1 + pressure * 0.24) *
       s.prices;
-    const strain = clamp(
-      (0.35 * last.sick) / (1 + last.pop) + (0.65 * b.sick) / (1 + b.pop),
-    );
-    if (h.sick) {
-      if (r() < clamp(0.115 + p.care * 0.0006 - load * 0.012, 0.06, 0.3))
-        h.sick = 0;
-    } else if (
-      r() <
-      (((strain + 0.0006) * 0.35 * p.risk * v.intensity) / 100 / 100) *
-        (1 - p.prevention * 0.007) *
-        (1 - p.remote * 0.004) *
-        (1 + bus * 0.4 + (100 - air) * 0.003)
-    )
-      h.sick = 1;
+    const symptomatic = ill(h.caseDay, v);
+    const impact = symptomatic
+      ? Math.min(1, severity * (1 + 0.2 * hospitalPressure))
+      : 0;
     if (!retired) {
       if (
         k < 2 &&
@@ -368,7 +386,7 @@ export function step(s) {
     const gross = retired
       ? (salary * p.pension) / 100
       : h.employed
-        ? salary * (h.sick ? 1 - v.wageLoss / 100 : 1)
+        ? salary * (1 - (impact * v.wageLoss) / 100)
         : 0;
     const benefit =
       (gross === 0 ? p.welfare : 0) + (gross < p.limit ? p.housing : 0);
@@ -385,7 +403,7 @@ export function step(s) {
         0,
         Math.min((surplus * p.spend) / 100, (150 + k * 350) * s.prices),
       ) *
-      (1 - (h.sick * v.shoppingLoss) / 100);
+      (1 - (impact * v.shoppingLoss) / 100);
     h.savings +=
       (surplus - shops + (Math.min(0, h.savings) * p.interest) / 1200) / 30;
     const poor = net < rent + costs;
@@ -422,7 +440,7 @@ export function step(s) {
         safety * 9 +
         clamp(surplus / 900, -1, 1) * 15 +
         (bus - traffic) * 10 -
-        h.sick * v.moodLoss -
+        impact * v.moodLoss -
         (h.savings < 0 ? 13 : 0) -
         (h.employed || retired ? 0 : 12) -
         pressure * 6,
@@ -453,6 +471,10 @@ export function step(s) {
       g.families++;
       g.pop += h.size;
       g.sick += h.sick;
+      g.incubating += Number(h.sick && h.caseDay <= v.incubation);
+      g.infectious += Number(contagious(h.caseDay, v));
+      g.ill += Number(symptomatic);
+      g.protected += Number(h.immunity > 0 && v.protection > 0);
       g.income += net;
       g.rent += rent;
       g.happy += h.happy * h.size;
@@ -525,6 +547,7 @@ export function step(s) {
   );
   s.metrics = {
     ...city,
+    ...report,
     air,
     traffic: traffic * 100,
     cars: cars * 100,
@@ -532,7 +555,7 @@ export function step(s) {
     bike: bike * 100,
     taxi: Math.max(taxi, 0) * 100,
     beds,
-    patients: Math.round((city.sick * v.hospital) / 100),
+    patients: Math.round((city.ill * severity * v.hospital) / 100),
     jobs,
     homes,
     consumption,
@@ -551,10 +574,14 @@ export function step(s) {
   s.history.push({ ...s.metrics, day: s.day });
   if (s.history.length > 365) s.history.shift();
   if (s.crisis && !--s.crisis) log(s, "Wirtschaftskrise beendet", "wallet");
-  if (
-    (city.sick * v.hospital) / 100 > beds &&
-    (last.sick * v.hospital) / 100 <= (last.beds || 0)
-  )
+  if (report.deaths)
+    log(
+      s,
+      report.deaths === 1 ? "1 Todesfall" : report.deaths + " Todesfälle",
+      "health",
+      "red",
+    );
+  if (s.metrics.patients > beds && (last.patients || 0) <= (last.beds || 0))
     log(s, "Kliniken überlastet", "health", "red");
   if (s.cash < 0 && s.cash - balance >= 0)
     log(s, "Stadtkasse im Minus", "wallet", "red");
@@ -573,8 +600,9 @@ export function step(s) {
 }
 
 export function wave(s) {
+  if (!s.enabled) return false;
   const v = s.profiles[s.active];
-  for (const h of s.people) if (random(s) < v.wave / 100) h.sick = 1;
+
   log(s, v.name + " · Infektionswelle", "virus", "red");
-  step(s);
+  step(s, true);
 }

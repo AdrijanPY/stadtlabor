@@ -31,6 +31,7 @@ try {
   await act("toggle");
   await page.waitForTimeout(600);
   await snap("stadtlabor-desktop");
+  assert.equal(await page.innerText("#h-sick"), "0");
   await nav("society");
   await act("randomFamily");
   assert.match(await page.innerText("aside"), /Rücklagen/);
@@ -42,13 +43,35 @@ try {
   await act("viruses");
   await act("newVirus");
   await page.fill("#virusName", "Nebel 7");
+  await act("preset:mild");
+  await page.locator("[data-param=incubation]").fill("3");
+  assert.match(await page.innerText("#timeline"), /Tag 1–3/);
+  await snap("virus-editor");
+  await act("tab:1");
+  await act("symptom:fever:2");
+  await act("tab:2");
+  await page.locator("[data-param=mortality]").fill("0.15");
+  await page.locator("[data-param=protection]").fill("95");
+  await act("tab:3");
   await page.locator("[data-param=wave]").fill("20");
   await page.locator("[data-param=wageLoss]").fill("75");
-  await snap("virus-editor");
+
   await act("applyVirus");
   assert.match(await page.innerText("aside"), /Nebel 7/);
+  assert.equal(await page.locator('[data-do="outbreak"]').count(), 0);
+  await act("activate:1");
+  assert.equal(await page.innerText("#h-sick"), "0");
   await act("outbreak");
   assert(Number((await page.innerText("#h-sick")).replaceAll(".", "")) > 300);
+  await act("disable");
+  await act("edit:1");
+  await act("tab:1");
+  assert.equal(
+    await page.getAttribute('[data-do="symptom:fever:2"]', "aria-pressed"),
+    "true",
+  );
+  await act("tab:2");
+  assert.equal(await page.inputValue("[data-number=mortality]"), "0.15");
   await act("close");
   await act("save");
   const preset = page.waitForEvent("download");
@@ -95,6 +118,9 @@ try {
   await page.locator("nav [data-do=health]").tap();
   assert.match(await page.innerText("aside"), /Klinikbudget/);
   await snap("stadtlabor-health");
+  await act("viruses");
+  await act("newVirus");
+  await snap("virus-mobile");
   for (const [width, height] of [
     [320, 568],
     [375, 667],

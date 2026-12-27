@@ -82,14 +82,81 @@ export const tuning = {
     ["days", "Tage überspringen", 1, 365, 1, 1, ""],
   ],
 };
-export const virusFields = [
-  ["wave", "Betroffene Haushalte zum Start", 0, 60, 0.5, 12.5, "%"],
-  ["intensity", "Spielstärke", 0, 200, 5, 100, "%"],
+export const phases = [
+  ["incubation", "Inkubationszeit", 0, 30, 1, 2, " Tage"],
+  ["duration", "Krankheitsdauer", 1, 60, 1, 5, " Tage"],
+  ["delay", "Ansteckend ab Tag", 1, 30, 1, 2, ""],
+  ["spreadDays", "Ansteckungsdauer", 0, 45, 1, 5, " Tage"],
+  ["infectivity", "Ansteckungsstärke", 0, 100, 1, 50, "%"],
+  ["severity", "Krankheitsschwere", 0, 100, 1, 45, "%"],
+  ["mortality", "Sterblichkeit pro Fall", 0, 100, 0.01, 0, "%"],
+  ["protectionDays", "Immunitätsdauer", 0, 730, 1, 45, " Tage"],
+  ["protection", "Immunschutz", 0, 100, 1, 80, "%"],
+];
+export const symptoms = [
+  ["cold", "Schnupfen"],
+  ["cough", "Husten"],
+  ["throat", "Halsschmerzen"],
+  ["fever", "Fieber"],
+  ["fatigue", "Erschöpfung"],
+  ["aches", "Gliederschmerzen"],
+  ["nausea", "Übelkeit"],
+  ["breath", "Atemnot"],
+];
+export const impacts = [
+  ["wave", "Startquote der Welle", 0, 100, 0.5, 12.5, "%"],
   ["wageLoss", "Lohnausfall", 0, 100, 1, 25, "%"],
   ["shoppingLoss", "Konsumrückgang", 0, 100, 1, 38, "%"],
   ["moodLoss", "Zufriedenheitsverlust", 0, 90, 1, 23, " Punkte"],
   ["hospital", "Klinikbedarf", 0, 100, 1, 13, "%"],
 ];
+export const virusFields = [
+  ...phases,
+  ...impacts,
+  ...symptoms.map(([id, label]) => [
+    id,
+    label,
+    0,
+    3,
+    1,
+    ["cough", "fatigue", "fever"].includes(id) ? 1 : 0,
+    "",
+  ]),
+];
+export function preset(kind, name) {
+  const base = newProfile(name);
+  if (kind === "mild")
+    return {
+      ...base,
+      duration: 4,
+      infectivity: 70,
+      severity: 10,
+      cold: 2,
+      fever: 0,
+      throat: 1,
+      hospital: 0,
+    };
+  if (kind === "strong")
+    return {
+      ...base,
+      duration: 10,
+      infectivity: 30,
+      severity: 85,
+      fever: 3,
+      fatigue: 3,
+      cough: 2,
+      aches: 2,
+      hospital: 25,
+    };
+  return base;
+}
+export function upgradeProfile(v) {
+  if (v && Number.isFinite(v.intensity) && v.infectivity === undefined) {
+    const { intensity, ...rest } = v;
+    return { ...newProfile(), ...rest, infectivity: Math.round(intensity / 2) };
+  }
+  return v;
+}
 export const defaultValues = (rows) =>
   Object.fromEntries(rows.map(([k, , , , , v]) => [k, v]));
 export const newProfile = (name = "Stadtfieber") => ({
@@ -101,5 +168,9 @@ export const validProfile = (v) =>
   /^[\p{L}\p{N} ._-]{1,32}$/u.test(v.name) &&
   v.name.trim() &&
   virusFields.every(
-    ([k, , lo, hi]) => Number.isFinite(v[k]) && v[k] >= lo && v[k] <= hi,
+    ([k, , lo, hi, step]) =>
+      Number.isFinite(v[k]) &&
+      v[k] >= lo &&
+      v[k] <= hi &&
+      Math.abs(v[k] / step - Math.round(v[k] / step)) < 1e-6,
   );
