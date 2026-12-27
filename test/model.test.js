@@ -173,7 +173,17 @@ test("Keine Weitergabe ohne ansteckende Phase, Sterblichkeit wird pro Fall einma
   };
   const s = create(
     7,
-    { initial: 1000, occupants: 1, inflow: 0, relocation: 0 },
+    {
+      initial: 1000,
+      occupants: 1,
+      inflow: 0,
+      relocation: 0,
+      under40: 0,
+      under65: 0,
+      under80: 0,
+      over80: 0,
+      fatalViolence: 0,
+    },
     [v],
   );
   s.enabled = true;
@@ -287,4 +297,60 @@ test("Anzeigen, offene und gelöste Fälle stimmen überein. Religion beeinfluss
     assert.equal(b.beliefs[0], b.metrics.pop);
     assert.equal(m.incidents, b.metrics.incidents);
   }
+});
+
+test("Natürliche Todesfälle sind unabhängig von Virus und Gewalt", () => {
+  const s = create(7, {
+    initial: 1200,
+    occupants: 1,
+    incidentRate: 0,
+    inflow: 0,
+    relocation: 0,
+    warmup: 1,
+    under40: 0,
+    under65: 0,
+    under80: 0,
+    over80: 0,
+  });
+  const before = s.metrics.pop;
+  const count = s.people.filter(
+    (h) => h.age >= 80 || (h.age === 79 && h.birthday === (s.day + 1) % 365),
+  ).length;
+  s.policy.over80 = 100;
+  step(s);
+  assert(count > 0);
+  assert.equal(s.metrics.naturalDeaths, count);
+  assert.equal(s.metrics.deaths, count);
+  assert.equal(s.metrics.pop, before - count);
+  assert.equal(s.metrics.violentTotal, 0);
+  assert.equal(s.metrics.virusTotal, 0);
+});
+test("Tödliche Gewaltdelikte werden einem realen Fall und genau einer Person zugeordnet", () => {
+  const s = create(403, {
+    initial: 4500,
+    warmup: 1,
+    inflow: 0,
+    relocation: 0,
+    incidentRate: 300,
+    fatalViolence: 100,
+    police: 0,
+  });
+  for (let i = 0; i < 10; i++) {
+    const before = s.metrics.pop;
+    step(s);
+    const m = s.metrics;
+    assert.equal(m.deaths, m.naturalDeaths + m.violentDeaths + m.virusDeaths);
+    assert.equal(m.totalDeaths, m.naturalTotal + m.violentTotal + m.virusTotal);
+    assert.equal(m.pop, before - m.deaths);
+    const today = s.blotter.filter((e) => e.day === s.day && e.type === 4);
+    assert.equal(m.violentDeaths, today.length);
+    for (const e of today) {
+      assert(
+        s.losses.some((a) => a.cause === 2 && a.id === e.victim && a.d === e.d),
+      );
+      assert(!s.people.some((h) => h.members.some((a) => a.id === e.victim)));
+    }
+  }
+  assert(s.metrics.violentTotal > 0);
+  assert.equal(new Set(s.losses.map((e) => e.id)).size, s.losses.length);
 });

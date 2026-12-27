@@ -12,6 +12,7 @@ export const offences = [
   "Sachschaden",
   "Betrug",
   "Körperverletzung",
+  "Tötungsdelikt",
 ];
 export const communityRules = {
   security: [
@@ -112,10 +113,10 @@ export function civicDay(s, areas, local, previous, school, random) {
       const roll = random(),
         type = roll < 0.42 ? 0 : roll < 0.69 ? 1 : roll < 0.9 ? 2 : 3;
       const cost = Math.round([320, 850, 1600, 2250][type] * (0.5 + random()));
-      const filed = random() < p.reports / 100;
+      const filed = random() < p.reports / 100 || type === 3;
       reported += Number(filed);
       damage += cost;
-      s.blotter.unshift({ day: s.day, d, type, cost, filed });
+      s.blotter.unshift({ day: s.day, d, type, cost, filed, victim: 0 });
     }
     const queued = (before.openCases || 0) + reported;
     const capacity =
@@ -172,7 +173,7 @@ export function civicDay(s, areas, local, previous, school, random) {
     out.safety += safety * a.pop;
     out.trust += trust * a.pop;
   }
-  s.blotter.length = Math.min(100, s.blotter.length);
+
   out.safety /= population || 1;
   out.trust /= population || 1;
   return out;

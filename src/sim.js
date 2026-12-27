@@ -1,3 +1,4 @@
+import { mortality, mortalityRules, demographicStats } from "./demography.js";
 import { communityRules, civicDefaults, civicDay } from "./community.js";
 import {
   contactDefaults,
@@ -30,6 +31,7 @@ export const classes = ["Niedrig", "Mittel", "Hoch"];
 export const settings = {
   ...tuning,
   ...communityRules,
+  demography: mortalityRules,
   society: [
     ["welfare", "Sozialhilfe", 0, 1600, 50, 650, " €"],
     ["school", "Bildungsausgaben", 0, 200, 5, 100, "%"],
@@ -172,7 +174,8 @@ export function create(
     profiles,
     active,
     enabled: false,
-    version: 2,
+    version: 3,
+    losses: [],
     chain: [],
     blotter: [],
     beliefs: [],
@@ -202,7 +205,12 @@ export function create(
       n++
     )
       s.people.push(family(s, d));
-  schedule(s, { ...contactDefaults, ...civicDefaults, bus: 30 });
+  schedule(s, {
+    ...contactDefaults,
+    ...civicDefaults,
+    ...demographicStats,
+    bus: 30,
+  });
   for (let i = 0; i < s.policy.warmup; i++) step(s);
   s.events = [];
   log(s, "Stadthaushalt aktualisiert", "wallet", "blue");
@@ -305,6 +313,7 @@ export function step(s, startWave = false) {
   const report = {
     ...daily,
     ...contactDefaults,
+    ...demographicStats,
     totalDeaths: last.totalDeaths || 0,
   };
   const severity = burden(v);
@@ -327,12 +336,24 @@ export function step(s, startWave = false) {
     seed: (s.policy.seed ^ Math.imul(2654435761, s.day)) >>> 0,
   };
   encounters(s, report, () => random(contactRng), startWave);
-  s.people = s.people.filter((h) => {
-    if (h.members.some((a) => a.dead))
-      h.members = h.members.filter((a) => !a.dead);
-    h.size = h.members.length;
-    return h.size > 0;
-  });
+  // Calculate incidents against the population and conditions at the start of the day.
+  for (const h of s.people) areas[h.d].pop += h.size;
+  for (const [d, a] of areas.entries()) {
+    a.happy = prev[d].happy;
+    a.jobless = prev[d].jobless;
+    a.poor = prev[d].poor || 0;
+  }
+  const civicRng = { seed: (s.policy.seed ^ Math.imul(79771, s.day)) >>> 0 };
+  const civic = civicDay(s, areas, local, prev, school, () => random(civicRng));
+  for (const a of areas) {
+    a.pop = 0;
+    a.jobless = 0;
+    a.happy = 0;
+    a.poor = 0;
+  }
+  const lifeRng = { seed: (s.policy.seed ^ Math.imul(981739, s.day)) >>> 0 };
+  mortality(s, report, () => random(lifeRng));
+  s.blotter.length = Math.min(100, s.blotter.length);
   const free = Math.max(0, homes - s.people.length);
   for (let i = 0; i < Math.min(free, p.inflow); i++) {
     if (r() < clamp((last.happy - 25) / 80 - last.jobless * 0.009)) {
@@ -347,8 +368,7 @@ export function step(s, startWave = false) {
   const employees = [],
     seekers = [];
   for (const h of s.people) {
-    if (h.birthday === s.day % 365) h.age++;
-    if (h.age >= p.retire) continue;
+    if (h.age >= p.retire || h.age < 18) continue;
     if (h.employed && r() < p.layoff / 100 + (s.crisis ? 0.004 : 0))
       h.employed = false;
     (h.employed ? employees : seekers).push(h);
@@ -412,7 +432,7 @@ export function step(s, startWave = false) {
     const impact = symptomatic
       ? Math.min(1, severity * (1 + 0.2 * hospitalPressure))
       : 0;
-    if (!retired) {
+    if (!retired && h.age >= 18) {
       if (
         k < 2 &&
         r() < (p.promote / 100) * 0.00038 * school * (0.6 + h.skill)
@@ -522,7 +542,7 @@ export function step(s, startWave = false) {
       g.rent += rent;
       g.happy += h.happy * h.size;
       g.poor += poor * h.size;
-      if (!retired) {
+      if (!retired && h.age >= 18) {
         g.workers++;
         g.jobless += !h.employed;
       }
@@ -543,7 +563,7 @@ export function step(s, startWave = false) {
           )) *
         (["poor", "jobless"].includes(key) ? 100 : 1);
   }
-  const civic = civicDay(s, areas, local, prev, school, r);
+
   const expenses =
     aid / 30 +
     p.social * 88 +
@@ -616,6 +636,15 @@ export function step(s, startWave = false) {
   s.history.push({ ...s.metrics, day: s.day });
   if (s.history.length > 365) s.history.shift();
   if (s.crisis && !--s.crisis) log(s, "Wirtschaftskrise beendet", "wallet");
+  if (report.violentDeaths)
+    log(
+      s,
+      report.violentDeaths === 1
+        ? "Ein Tötungsdelikt"
+        : report.violentDeaths + " Tötungsdelikte",
+      "shield",
+      "red",
+    );
   if (report.deaths)
     log(
       s,

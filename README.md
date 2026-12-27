@@ -14,7 +14,7 @@ Eine deutschsprachige 3D-Stadtsimulation für Desktop und Smartphone. Die Anwend
 
 ## Eigene Szenarien
 
-Die Sandbox bietet 103 allgemeine Einstellungen. Mit den Zahlenfeldern neben den Schiebereglern sind genaue Eingaben möglich. Änderungen an Startbedingungen gelten beim Neustart. Wähle dafür **Sandbox → Startbedingungen → Mit diesen Werten neu starten**. Für einen Vergleich kannst du vor einem Eingriff speichern, 30 Tage simulieren, die CSV exportieren und dann denselben Stand mit anderen Regeln weiterspielen.
+Die Sandbox bietet 109 allgemeine Einstellungen. Mit den Zahlenfeldern neben den Schiebereglern sind genaue Eingaben möglich. Änderungen an Startbedingungen gelten beim Neustart. Wähle dafür **Sandbox → Startbedingungen → Mit diesen Werten neu starten**. Für einen Vergleich kannst du vor einem Eingriff speichern, 30 Tage simulieren, die CSV exportieren und dann denselben Stand mit anderen Regeln weiterspielen.
 
 - Unter **Gesundheit → Virusprofile** oder **Sandbox → Eigene Viren & Profile** kannst du eigene Spielprofile anlegen. Alle Viren sind beim Start einer neuen Stadt deaktiviert. Speichern allein löst keine Welle aus.
 - **Zeit & Ereignisse** regelt das Tempo, die Anzahl der zu überspringenden Tage, Wirtschaftskrisen und Finanzhilfen.
@@ -34,6 +34,14 @@ Ein Ausbruch beginnt üblicherweise bei einer Person. Unter **Virusprofile → B
 - **Gesellschaft → Polizei & Kriminalität** umfasst Streifen, Bezirkswachen, Ermittlungen, Beleuchtung, Jugendprogramme und Anzeigen. Gemeldete Fälle können bis zur Aufklärung offen bleiben. Schäden und Sicherheitsausgaben belasten die Stadtkasse. Die Karte **Sicherheit** zeigt die Unterschiede zwischen den Vierteln.
 - **Gesellschaft → Glaube & Gemeinschaft** zeigt die Aufteilung nach Religion und Weltanschauung. Die Gewichte werden relativ zueinander ausgewertet. Alle Gruppen haben dieselben Spielregeln. Die Zugehörigkeit ist kein Faktor in der Kriminalitätsberechnung. Gemeindezentren, offene Treffen und Ehrenamt stärken die Teilhabe.
 - Ein Klick auf einen Stadtblock ermöglicht den Bau einer Polizeiwache oder eines Gemeindezentrums. Die neuen Kapazitäten wirken beim nächsten Tageswechsel.
+
+## Alter und Todesfälle
+
+Unter **Gesellschaft → Alter & Sterblichkeit** gibt es vier Regler für das jährliche natürliche Sterberisiko nach Alter. Das Modell berechnet daraus tägliche Wahrscheinlichkeiten. Natürliche Todesfälle sind auch bei deaktivierten Viren und ohne Kriminalität möglich.
+
+Der Regler **Tödliche Gewaltdelikte** bestimmt den Anteil der Gewaltdelikte mit tödlichem Ausgang. Das Opfer stammt aus dem betroffenen Viertel und ist mit seiner Personennummer im Polizeibericht vermerkt. Gewaltdelikte werden automatisch erfasst. Die Anzeigebereitschaft wirkt auf die übrigen Straftaten. Ein Todesfall reduziert die Haushaltsgröße und die Zufriedenheit der Hinterbliebenen. Der Regler **Trauer im Haushalt** steuert den Verlust an Zufriedenheit.
+
+Die Statistik unterscheidet natürliche Todesfälle, Virustodesfälle und Gewalt. Sie zeigt für jede Ursache den Tageswert und die Summe seit Beginn einschließlich Vorlauf. Das Modell verwendet frei gewählte Spielwerte. Die Bevölkerung wächst durch Zuzug. Geburten werden bislang nicht simuliert.
 
 ## Virusprofile
 
@@ -66,4 +74,4 @@ Der Build erzeugt die statische Website einschließlich lokaler Schriften in `do
 
 Mit `npm run standalone` entsteht zusätzlich `Stadtlabor.html` mit eingebettetem JavaScript, Logo, Schrift und CSS. Für Browser-Tests mit Playwright den Build auf Port 3000 bereitstellen, etwa mit `python3 -m http.server 3000 --directory docs`. In einem zweiten Terminal `npm run browser` mit installiertem Playwright-Chromium ausführen. Alternativ weist die Umgebungsvariable `CHROMIUM_PATH` auf einen lokal installierten Chromium-Browser.
 
-Tagespläne und Kontakte stehen in `src/contacts.js`, die Personenkarte in `src/resident-map.js` und Polizei und Gesellschaft in `src/community.js`. Die Krankheitsphasen stehen in `src/health.js`. Die zusätzlichen Einstellbereiche und Virusprofile stehen in `src/rules.js`. Die Simulation steht in `src/sim.js`, das 3D-Modell in `src/city.js` und die Benutzeroberfläche in `src/main.js` und `src/style.css`. Lizenzhinweise für Three.js, Lucide und Inter stehen in `public/NOTICE.txt`.
+Alter und Todesursachen stehen in `src/demography.js`. Tagespläne und Kontakte stehen in `src/contacts.js`, die Personenkarte in `src/resident-map.js` und Polizei und Gesellschaft in `src/community.js`. Die Krankheitsphasen stehen in `src/health.js`. Die zusätzlichen Einstellbereiche und Virusprofile stehen in `src/rules.js`. Die Simulation steht in `src/sim.js`, das 3D-Modell in `src/city.js` und die Benutzeroberfläche in `src/main.js` und `src/style.css`. Lizenzhinweise für Three.js, Lucide und Inter stehen in `public/NOTICE.txt`.

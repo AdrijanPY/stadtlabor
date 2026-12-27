@@ -36,6 +36,11 @@ try {
   await snap("stadtlabor-desktop");
   assert.equal(await page.innerText("#h-sick"), "0");
   await nav("society");
+  await act("demography");
+  assert.match(await page.innerText("aside"), /Letzte Todesfälle/);
+  await snap("sterblichkeit");
+  await page.locator("[data-param=fatalViolence]").fill("10");
+  await nav("society");
   await act("security");
   assert.match(await page.innerText("aside"), /Polizeibericht/);
   await page.locator("[data-param=patrols]").fill("19");

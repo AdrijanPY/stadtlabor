@@ -1,3 +1,4 @@
+import { initialAge } from "./demography.js";
 import { sample, beliefWeights, affiliation, beliefs } from "./community.js";
 import { ill, contagious, burden, progress } from "./health.js";
 export const locations = [
@@ -36,10 +37,12 @@ export const personFields = [
   "help",
   "met",
   "school",
+  "age",
 ];
 export function residents(h) {
   return Array.from({ length: h.size }, (_, i) => ({
     id: h.id * 10 + i,
+    age: initialAge(h, i),
     caseDay: i ? 0 : h.caseDay,
     immunity: i ? 0 : h.immunity,
     resolved: i ? 0 : h.resolved,
@@ -110,12 +113,14 @@ export function schedule(s, stats) {
         list[Math.floor(sample(id, salt) * list.length)] ?? -1;
       const sick = ill(a.caseDay, v);
       a.home = home;
-      a.school = Number(id % 10 >= 2);
+      a.school = Number(a.age >= 5 && a.age < 18);
       const employed =
         a.school ||
-        (id % 10 === 0
-          ? h.employed && h.age < p.retire
-          : sample(id, 21) < 0.72);
+        (a.age >= 18 &&
+          a.age < p.retire &&
+          (a === h.members[0]
+            ? h.employed && h.age < p.retire
+            : sample(id, 21) < 0.72));
       const attending =
         employed &&
         (a.school || sample(id, k + 2) >= p.remote / 100) &&
@@ -135,6 +140,8 @@ export function schedule(s, stats) {
           : -1;
       a.belief = affiliation(id, weights);
       totals[a.belief]++;
+      stats.averageAge += a.age;
+      stats.over65 += Number(a.age >= 65);
       a.help = Number(
         !sick &&
           sample(id, k + 7) < (p.volunteer / 100) * (0.32 + p.grants * 0.002),
@@ -158,6 +165,7 @@ export function schedule(s, stats) {
     }
   }
   stats.aidHours = stats.volunteers * 2;
+  stats.averageAge /= stats.pop || 1;
   s.beliefs = totals;
 }
 // Each encounter joins two specific residents in the same daily time slot.

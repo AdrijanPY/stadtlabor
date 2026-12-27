@@ -1,3 +1,9 @@
+import {
+  causes,
+  initialAge,
+  mortalityRules,
+  demographicStats,
+} from "./demography.js";
 import { ShieldCheck, Landmark as Hall, Handshake, Network } from "lucide";
 import {
   locations,
@@ -202,6 +208,7 @@ const tabs = {
   scenarios: ["clock", "Zeit & Ereignisse"],
 };
 const more = {
+  demography: ["users", "Alter & Sterblichkeit"],
   security: ["shield", "Polizei & Kriminalität"],
   community: ["community", "Glaube & Gemeinschaft"],
   contacts: ["network", "Kontakte & Alltag"],
@@ -250,6 +257,14 @@ const fields = {
   protected: ["Mit Immunschutz", int],
   recovered: ["Heute genesen", int],
   deaths: ["Todesfälle heute", int],
+  virusDeaths: ["Durch Virus", int],
+  naturalDeaths: ["Natürlich", int],
+  violentDeaths: ["Durch Gewalt", int],
+  naturalTotal: ["Natürlich gesamt", int],
+  violentTotal: ["Gewalt gesamt", int],
+  virusTotal: ["Virus gesamt", int],
+  averageAge: ["Durchschnittsalter", (v) => num(v) + " Jahre"],
+  over65: ["Ab 65 Jahren", int],
   totalDeaths: ["Todesfälle gesamt", int],
   income: ["Netto je Haushalt", euro],
   rent: ["Ø Miete", euro],
@@ -277,19 +292,23 @@ const fields = {
   leaving: ["Wegzüge", int],
 };
 const categories = {
+  demography:
+    "pop averageAge over65 deaths naturalDeaths virusDeaths violentDeaths totalDeaths naturalTotal virusTotal violentTotal",
   security:
-    "incidents reported solved openCases safety trust damage policeCost stations",
+    "incidents reported solved openCases safety trust damage policeCost violentDeaths stations",
   community: "gathering volunteers aidHours centres belong trust",
   contacts:
     "contacts transmissions sickWorkCount sickShopCount stayHome newCases",
   society: "income rent jobless poor belong inequality crime arrive leaving",
   economy: "cash balance revenue expenses consumption prices jobs homes",
   health:
-    "sick newCases incubating infectious ill protected patients beds recovered deaths totalDeaths happy",
+    "sick newCases incubating infectious ill protected patients beds recovered virusDeaths virusTotal happy",
   traffic: "traffic cars bus taxi bike",
   nature: "air traffic happy",
 };
 const details = {
+  demography:
+    "Die vier Altersregler geben die jährliche Wahrscheinlichkeit eines natürlichen Todes an. Das Spiel rechnet sie auf einzelne Tage um. Der Gewaltregler gibt an, welcher Anteil der Gewaltdelikte tödlich endet. Todesfälle senken die Zufriedenheit der Hinterbliebenen.",
   security:
     "Streifen, Beleuchtung und Jugendprogramme beugen Vorfällen vor. Ermittlungsteams bearbeiten Anzeigen und ältere Fälle. Die Stadt trägt ein Viertel der Schäden.",
   community:
@@ -528,6 +547,7 @@ function personInfo() {
   const v = s.profiles[s.active];
   const where = (i) => districts[s.blocks[i].d] + " · Block " + (i + 1);
   const rows = [
+    ["Alter", a.age + " Jahre"],
     ["Religion / Weltanschauung", beliefs[a.belief]],
     [
       "Gesundheit",
@@ -683,6 +703,27 @@ function live() {
         .join("");
   } else if (categories[view]) {
     html = data(categories[view]);
+    if (view === "demography") {
+      html +=
+        "<h3>Letzte Todesfälle</h3>" +
+        (s.losses
+          .slice(0, 6)
+          .map(
+            (e) =>
+              '<div class="row caseRow"><strong>#' +
+              e.id +
+              " · " +
+              e.age +
+              " Jahre · " +
+              causes[e.cause] +
+              "</strong><small>" +
+              date(e.day) +
+              " · " +
+              districts[e.d] +
+              "</small></div>",
+          )
+          .join("") || "<p>Bisher keine Todesfälle.</p>");
+    }
     if (view === "security")
       html +=
         "<h3>Polizeibericht</h3>" +
@@ -692,6 +733,7 @@ function live() {
             (e) =>
               '<div class="row">' +
               offences[e.type] +
+              (e.victim ? " · #" + e.victim : "") +
               "<span>" +
               districts[e.d] +
               " · " +
@@ -883,9 +925,13 @@ function show(key) {
       body =
         action("security", ...more.security) +
         action("community", ...more.community) +
+        action("demography", ...more.demography) +
         body;
     if (key === "security")
-      body = action("safetyMap", "layers", "Sicherheitskarte") + body;
+      body =
+        action("safetyMap", "layers", "Sicherheitskarte") +
+        action("demography", ...more.demography) +
+        body;
     if (key === "contacts") body = action("trace", ...more.trace) + body;
     if (key === "health")
       body =
@@ -924,6 +970,7 @@ function show(key) {
     body =
       action("security", ...more.security) +
       action("community", ...more.community) +
+      action("demography", ...more.demography) +
       body;
     body +=
       "<p>Wähle einen Block auf der Karte aus, um seine Nutzung zu ändern. Ziehen verschiebt die Karte. Mit Mausrad oder zwei Fingern zoomst du.</p>" +
@@ -984,6 +1031,7 @@ function show(key) {
       action("contacts", ...more.contacts) +
       action("security", ...more.security) +
       action("community", ...more.community) +
+      action("demography", ...more.demography) +
       action("start", "play", "Startbedingungen") +
       action("scenarios", "clock", "Zeit & Ereignisse") +
       "<h3>Eingriffe</h3>" +
@@ -1137,6 +1185,21 @@ function load(next) {
         ? Object.fromEntries(personFields.map((k, i) => [k, a[i]]))
         : a,
     );
+  if (next.version === 2) {
+    next.version = 3;
+    next.losses = [];
+    next.policy = { ...defaultValues(mortalityRules), ...next.policy };
+    for (const h of next.people)
+      h.members.forEach((a, i) => {
+        a.age = initialAge(h, i);
+      });
+    for (const e of next.blotter) e.victim = 0;
+    for (const row of [next.metrics, ...next.history])
+      Object.assign(row, demographicStats, {
+        virusDeaths: row.deaths,
+        virusTotal: row.totalDeaths,
+      });
+  }
   function validate(obj, pattern) {
     if (typeof pattern === "number")
       return Number.isFinite(obj) && Math.abs(obj) < 1e15;
@@ -1159,7 +1222,15 @@ function load(next) {
     next.blocks.length !== sample.blocks.length ||
     next.history.length < 1 ||
     next.people.length > 60000 ||
-    next.version !== 2 ||
+    next.version !== 3 ||
+    next.losses.some(
+      (e) =>
+        !["day", "id", "d", "cause", "age"].every((k) =>
+          Number.isInteger(e[k]),
+        ) ||
+        !causes[e.cause] ||
+        !districts[e.d],
+    ) ||
     next.beliefs.length !== beliefs.length ||
     next.people.some(
       (h) =>
@@ -1184,7 +1255,9 @@ function load(next) {
     ) ||
     next.blotter.some(
       (e) =>
-        !["day", "cost", "type", "d"].every((k) => Number.isInteger(e[k])) ||
+        !["day", "cost", "type", "d", "victim"].every((k) =>
+          Number.isInteger(e[k]),
+        ) ||
         !offences[e.type] ||
         !districts[e.d],
     ) ||
@@ -1559,6 +1632,7 @@ document.addEventListener("change", async (e) => {
       const { active } = rules;
       const policy = {
         ...defaultValues(Object.values(communityRules).flat()),
+        ...defaultValues(mortalityRules),
         ...rules.policy,
       };
       if (rules.policy.dayContacts === undefined)
